@@ -1,4 +1,5 @@
 // The window of the Studio. Everything in it is a zone: a rectangle that knows what happens when it gets pressed
+#include "look.hpp"
 #include "place.hpp"
 #include "windows.hpp"
 #include <Geode/Geode.hpp>
@@ -14,9 +15,8 @@ using namespace geode::prelude;
 
 namespace studio {
 
-// how it looks
-static constexpr ccColor3B kPanel{40, 38, 47}, kDark{27, 25, 32}, kLine{62, 58, 74}, kButton{58, 54, 70}, kHover{255, 255, 255}, kAccent{232, 78, 150}, kSoft{150, 110, 235}, kText{226, 222, 236}, kFaint{150, 144, 168};
-static constexpr float kTop = 22, kOptions = 19, kStatus = 13, kLeft = 46, kRight = 126;
+using namespace look;
+static constexpr float kGap = 5, kTop = 41, kLeft = 44, kRight = 124, kLow = 17; // of the cards around the canvas
 
 enum class Tool { Move, Brush, Eraser, Bucket, Gradient, Wand, Dropper, Rect, Ellipse, Star, Line, Pen, Text, Hand };
 struct ToolInfo { char const *icon, *name, *help; enumKeyCodes key; };
@@ -48,6 +48,7 @@ struct Options {
     bool mirror = false, fill = true, outline = false, round = false, bold = true, italic = false;
     std::string text = "Text";
     PlaceOptions place;
+    std::vector<Color> recent; // the newest is the first
 };
 static Options s_o;
 
@@ -62,7 +63,8 @@ static Window* s_open = nullptr;
 
 class Window : public CCLayer {
     struct Zone { CCRect at; std::string id, tip; std::function<void(CCPoint)> down, drag; std::function<void()> up; };
-    enum class Panel { None, New, Adjust, Trace, Place };
+    enum class Panel { None, New, Adjust, Trace, Place, Fonts, Help };
+    enum Side { Up, Left, Right, Low, Front }; // where a part of the window belongs
 
     EditorUI* m_ui = nullptr;
     Document m_doc;
@@ -75,10 +77,15 @@ class Window : public CCLayer {
 
     CCLayerColor* m_dim = nullptr;
     CCNode *m_world = nullptr, *m_chrome = nullptr;
+    std::array<CCNode*, 5> m_sides{};
+    CCNode* m_in = nullptr; // where new parts go
     CCSprite* m_picture = nullptr;
-    CCDrawNode *m_over = nullptr, *m_hover = nullptr;
-    CCNode* m_tip = nullptr;
-    Label* m_position = nullptr;
+    CCDrawNode *m_shade = nullptr, *m_over = nullptr;
+    NineSlice *m_glow = nullptr, *m_drop = nullptr, *m_chipBack = nullptr; // below the mouse, where a layer goes to, and how big something is
+    Label *m_position = nullptr, *m_zoomText = nullptr, *m_objects = nullptr, *m_chip = nullptr;
+    CCNode *m_hint = nullptr, *m_pill = nullptr;
+    CCPoint m_pillAt, m_pillTo; // moves to the chosen tool
+    float m_time = 0, m_opened = 0, m_popped = 0;
     std::vector<Ref<CCTexture2D>> m_thumbs;
 
     std::vector<Zone> m_zones;
@@ -86,7 +93,10 @@ class Window : public CCLayer {
     std::string m_hovered;
     float m_hoverTime = 0;
     bool m_build = true, m_closing = false, m_pressed = false, m_space = false, m_shift = false, m_restore = true;
-    float m_scroll = 0;
+    float m_scroll = 0, m_fontScroll = 0;
+    int m_drag = -1, m_dropAt = -1, m_rename = -1, m_clicked = -1; // layers
+    float m_clickedAt = -1;
+    bool m_empty = true;
 
     // what is happening on the canvas
     std::optional<Stroke> m_stroke;
@@ -105,11 +115,19 @@ class Window : public CCLayer {
     struct { int colors = 8, least = 12; float smooth = .7f; } m_trace;
     struct { int w = 16, h = 9, detail = 30; } m_new;
     Ref<CCNode> m_keep;
-    std::vector<Piece> m_pieces; // the last estimate
+    std::vector<std::pair<bool, float>> m_guides; // what the moved thing snapped to: up and down or not, and where
+
+    // how many objects it takes gets counted next to the game
+    struct Count { std::atomic<bool> done = false; std::vector<Piece> found; int channels = 0; };
+    std::shared_ptr<Count> m_counting;
+    std::vector<Piece> m_pieces;
+    int m_channels = 0;
+    float m_still = 0;
     bool m_count = true;
 
     static CCSize screen() { return CCDirector::get()->getWinSize(); }
     bool shift() const { return m_shift; }
+    static CCRect area() { auto const win = screen(); return {2 * kGap + kLeft, 2 * kGap + kLow, win.width - 4 * kGap - kLeft - kRight, win.height - 4 * kGap - kTop - kLow}; } // between the cards
     CCLayer* objects() const { return m_ui->m_editorLayer->m_objectLayer; }
     float zoom() const { return objects()->getScale() * m_doc.unit; } // points of the screen per pixel
     Vec toCanvas(CCPoint at) const { auto const l = objects()->convertToNodeSpace(at); return {(l.x - m_corner.x) / m_doc.unit, (m_corner.y - l.y) / m_doc.unit}; }
@@ -139,7 +157,9 @@ public:
     CCPoint testCorner() { return m_corner; }
     bool testImport(std::filesystem::path const& p) { return import(p); }
     void testKey(enumKeyCodes key, bool ctrl) { pressKey(key, ctrl, false); }
-    size_t testPieces() { return m_pieces.size(); }
+    void testMouse(std::optional<CCPoint> at) { s_mouse = at; }
+    size_t testPieces() { counted(); return m_pieces.size(); }
+    CCPoint testWhere(std::string const& id) { if (std::exchange(m_build, false)) build(); for (auto& z : m_zones) if (z.id == id) return {z.at.getMidX(), z.at.getMidY()}; return {}; }
 #endif
 
 private:
@@ -154,16 +174,20 @@ private:
 
         m_dim = CCLayerColor::create({12, 11, 16, 0}, win.width, win.height);
         addChild(m_dim);
+        m_shade = CCDrawNode::create(), m_shade->m_bUseArea = false;
+        addChild(m_shade);
         m_world = CCNode::create();
         addChild(m_world);
         m_picture = CCSprite::create();
         m_picture->setAnchorPoint({0, 1});
         m_world->addChild(m_picture);
-        for (auto d : {&m_over, &m_hover}) *d = CCDrawNode::create(), (*d)->m_bUseArea = false;
+        m_over = CCDrawNode::create(), m_over->m_bUseArea = false;
         addChild(m_over);
         m_chrome = CCNode::create();
         addChild(m_chrome, 1);
-        addChild(m_hover, 2);
+        m_glow = look::rounded({10, 10}, kWhite, 3, 0), m_drop = look::rounded({kRight - 12, 2}, kAccent, 1);
+        m_chipBack = look::rounded({10, 12}, kDark, 4, 235), m_chip = look::text("", 6, kWhite, true);
+        for (auto n : std::initializer_list<CCNode*>{m_glow, m_drop, m_chipBack, m_chip}) addChild(n, 2);
 
         std::optional<Document> last;
         if (auto data = geode::utils::file::readString(be::utf8(lastFile()))) last = file::read(data.unwrap());
@@ -188,7 +212,7 @@ private:
     }
     // a document that was just made or opened
     void begin() {
-        auto const middle = objects()->convertToNodeSpace(CCPoint{(screen().width + kLeft - kRight) / 2, (screen().height - kTop - kOptions + kStatus) / 2});
+        auto const middle = objects()->convertToNodeSpace(CCPoint{area().getMidX(), area().getMidY()});
         auto grid = [](float v) { return std::round(v / 30) * 30; };
         m_corner = CCPoint{grid(middle.x - m_doc.w * m_doc.unit / 2), grid(middle.y + m_doc.h * m_doc.unit / 2)};
         m_corner.y = std::max(m_corner.y, 90 + m_doc.h * m_doc.unit); // not in the ground
@@ -197,11 +221,14 @@ private:
         fit();
     }
     void fit() {
-        auto const win = screen();
-        float const w = win.width - kLeft - kRight - 24, h = win.height - kTop - kOptions - kStatus - 24;
-        m_ui->updateZoom(std::clamp(std::min(w / (m_doc.w * m_doc.unit), h / (m_doc.h * m_doc.unit)), .05f, 8.f));
-        auto const at = toScreen({m_doc.w / 2.f, m_doc.h / 2.f});
-        objects()->setPosition(objects()->getPosition() + CCPoint{kLeft + 12 + w / 2, kStatus + 12 + h / 2} - at);
+        auto const in = area();
+        m_ui->updateZoom(std::clamp(std::min((in.size.width - 16) / (m_doc.w * m_doc.unit), (in.size.height - 16) / (m_doc.h * m_doc.unit)), .05f, 8.f));
+        objects()->setPosition(objects()->getPosition() + CCPoint{in.getMidX(), in.getMidY()} - toScreen({m_doc.w / 2.f, m_doc.h / 2.f}));
+    }
+    void zoomBy(float by, CCPoint at) { // what is at `at` stays there
+        auto const keep = objects()->convertToNodeSpace(at);
+        m_ui->updateZoom(std::clamp(objects()->getScale() * by, .05f, 20.f));
+        objects()->setPosition(objects()->getPosition() + at - objects()->convertToWorldSpace(keep));
     }
 
     // == the picture
@@ -231,7 +258,7 @@ private:
     }
     void redraw(Box b) { upload(m_canvas.compose(m_doc, b)); m_count = true; }
     void redrawLayer(int layer) { m_canvas.forget(layer), redraw({0, 0, m_doc.w, m_doc.h}); } // after its shapes or place changed
-    void refresh() { m_canvas.forget(), m_thumbs.clear(), redraw({0, 0, m_doc.w, m_doc.h}), m_build = true; }
+    void refresh() { m_canvas.forget(), m_thumbs.clear(), redraw({0, 0, m_doc.w, m_doc.h}), m_empty = content(m_canvas.shown).empty(), m_build = true; }
 
     void commit() {
         m_history.resize(m_now + 1);
@@ -267,7 +294,13 @@ private:
         if (!m_doc.layer() || !m_doc.layer()->vector || m_doc.layer()->locked || !m_doc.layer()->visible) m_doc.add(nextName(true), true);
         m_doc.layer()->shapes.push_back(std::move(s));
         m_shape = static_cast<int>(m_doc.layer()->shapes.size()) - 1;
-        commit();
+        used(color(0)), commit();
+    }
+    static void used(Color c) { // for the row of colors that were used last
+        c.a = 255;
+        auto& all = s_o.recent;
+        std::erase(all, c), all.insert(all.begin(), c);
+        if (all.size() > 8) all.pop_back();
     }
     Shape styled(Shape s) const {
         s.filled = s_o.fill || !s_o.outline, s.stroked = s_o.outline;
@@ -318,6 +351,18 @@ private:
         float const l = std::max(d.getLength(), .01f);
         return top + d * (14 / l);
     }
+    // how far it is to the edges or the middle of the canvas when that is close
+    Vec snap(Frame const& f) {
+        Vec lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+        for (int i : {0, 2, 4, 6}) { Vec const p = f.at(handles(f)[i]); lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)}, hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)}; }
+        auto closest = [&](float a, float b, float size, bool up) {
+            float best = 4 / zoom(), by = 0, at = -1;
+            for (float from : {a, (a + b) / 2, b}) for (float to : {0.f, size / 2, size}) if (std::abs(to - from) < best) best = std::abs(to - from), by = to - from, at = to;
+            if (at >= 0) m_guides.emplace_back(up, at);
+            return by;
+        };
+        return {closest(lo.x, hi.x, static_cast<float>(m_doc.w), true), closest(lo.y, hi.y, static_cast<float>(m_doc.h), false)};
+    }
     void setPlace(Affine const& m) {
         auto l = m_doc.layer();
         if (auto s = chosen()) s->at = m;
@@ -359,7 +404,8 @@ private:
     void ccTouchCancelled(CCTouch*, CCEvent*) override { release(); }
 
     void press(CCPoint at) {
-        m_tip = nullptr, m_hoverTime = 0;
+        m_hoverTime = 0;
+        if (m_rename >= 0) m_rename = -1, m_build = true;
         for (size_t i = m_zones.size(); i--;) if (m_zones[i].at.containsPoint(at)) {
             m_held = m_zones[i];
             if (m_held->down) m_held->down(at - m_held->at.origin);
@@ -379,6 +425,7 @@ private:
         if (m_held) { auto const up = std::move(m_held->up); m_held.reset(); if (up) up(); return; }
         if (std::exchange(m_pan, std::nullopt)) return;
         if (std::exchange(m_pressed, false)) releaseTool();
+        m_guides.clear();
     }
 
     void pressTool(CCPoint at) {
@@ -428,7 +475,7 @@ private:
             case Tool::Dropper: take(m_from); break;
             case Tool::Pen:
                 if (m_path.size() > 2 && ccpDistance(at, toScreen(m_path[0].at)) < 7) { finishPath(true); break; }
-                m_path.push_back({m_from, {}}), m_bending = true;
+                m_path.push_back({m_from, {}}), m_bending = true, m_build = true;
                 break;
             case Tool::Text: {
                 auto const& all = fonts();
@@ -453,6 +500,8 @@ private:
                 if (m_grab == 9) {
                     Vec d = m_to - m_from;
                     if (shift()) (std::abs(d.x) > std::abs(d.y) ? d.y : d.x) = 0;
+                    m_guides.clear();
+                    if (auto f = frame(); f && !shift() && !CCKeyboardDispatcher::get()->getControlKeyPressed()) { f->at = Affine::move(d) * m_start, d = d + snap(*f); }
                     setPlace(Affine::move(d) * m_start);
                     break;
                 }
@@ -495,7 +544,7 @@ private:
                 else if (!chosen()) pick(m_from), m_build = true; // only a click: the one below the mouse
                 break;
             case Tool::Brush: case Tool::Eraser:
-                if (std::exchange(m_stroke, std::nullopt)) { commit(); break; }
+                if (std::exchange(m_stroke, std::nullopt)) { if (s_o.tool == Tool::Brush) used(color()); commit(); break; }
                 if (s_o.tool == Tool::Eraser) { if (m_doc.layer() && m_doc.layer()->shapes.size() != m_shapesBefore.size()) commit(); }
                 else if (!m_points.empty()) {
                     Shape s;
@@ -588,16 +637,20 @@ private:
         }, -1000);
         addEventListener(ScrollWheelEvent(), [this](double, double y) {
             auto const at = mouse();
-            if (over(at)) { if (at.x > screen().width - kRight) m_scroll += y > 0 ? 1.f : -1.f, m_build = true; return ListenerResult::Stop; }
-            float const z = std::clamp(objects()->getScale() * (y > 0 ? 1 / 1.12f : 1.12f), .05f, 20.f);
-            // what is below the mouse stays there
-            auto const keep = objects()->convertToNodeSpace(at);
-            m_ui->updateZoom(z);
-            objects()->setPosition(objects()->getPosition() + at - objects()->convertToWorldSpace(keep));
+            float const by = y > 0 ? 1.f : -1.f;
+            if (m_panel == Panel::Fonts) m_fontScroll += 3 * by, m_build = true;
+            else if (over(at)) { if (at.x > area().getMaxX()) m_scroll += by, m_build = true; }
+            else zoomBy(y > 0 ? 1 / 1.12f : 1.12f, at);
             return ListenerResult::Stop;
         }, -1000);
     }
+#ifdef GEOSTUDIO_SELFTEST
+    static inline std::optional<CCPoint> s_mouse;
+#endif
     static CCPoint mouse() {
+#ifdef GEOSTUDIO_SELFTEST
+        if (s_mouse) return *s_mouse;
+#endif
         auto gl = CCEGLView::get();
         auto const m = gl->getMousePosition() / gl->getFrameSize();
         return CCPoint{m.x, 1 - m.y} * screen();
@@ -615,15 +668,17 @@ private:
             case KEY_V: return paste();
             case KEY_J: case KEY_D: return duplicate();
             case KEY_Zero: case KEY_NumPad0: return fit();
+            case KEY_Enter: return openPanel(Panel::Place);
             default: return;
         }
-        if (m_panel != Panel::None) { if (key == KEY_Escape) closePanel(false); else if (key == KEY_Enter) closePanel(true); return; }
+        if (m_panel != Panel::None) { if (key == KEY_Escape || key == KEY_F1) closePanel(false); else if (key == KEY_Enter) closePanel(true); return; }
         float const by = withShift ? 10.f : 1.f;
         switch (key) {
             case KEY_Escape: if (!m_path.empty()) m_path.clear(); else if (m_shape >= 0) m_shape = -1; else leave(); return;
             case KEY_Enter: case KEY_NumEnter: return finishPath(false);
             case KEY_Backspace: if (!m_path.empty()) { m_path.pop_back(); return; } [[fallthrough]];
             case KEY_Delete: return erase();
+            case KEY_F1: return openPanel(Panel::Help);
             case KEY_X: std::swap(s_o.color[0], s_o.color[1]), std::swap(s_o.alpha[0], s_o.alpha[1]), m_build = true; return;
             case KEY_OEM4: s_o.size = std::max(1.f, std::floor(s_o.size / 1.15f)), m_build = true; return;
             case KEY_OEM6: s_o.size = std::min(200.f, std::ceil(s_o.size * 1.15f)), m_build = true; return;
@@ -791,14 +846,14 @@ private:
     // == windows in the window
 
     void openPanel(Panel p) {
-        if (m_panel != Panel::None) closePanel(false);
+        if (m_panel != Panel::None) { bool const same = m_panel == p; closePanel(false); if (same) return; }
         if (!m_path.empty()) finishPath(false);
         if (p == Panel::Adjust || p == Panel::Trace) if (!usable()) return;
         if (p == Panel::Trace) {
             if (m_doc.layer()->vector) return say("These are shapes already");
             m_doc.add(m_doc.layer()->name + " shapes", true), m_doc.layers[m_doc.active - 1].visible = false;
         }
-        m_panel = p, m_adjust = {}, m_count = true, m_build = true;
+        m_panel = p, m_adjust = {}, m_popped = m_time, m_build = true;
         preview();
     }
     void preview() {
@@ -828,11 +883,30 @@ private:
         }
         if (was == Panel::Place && yes) put();
     }
-    void estimate() { m_count = false, m_pieces = pieces(m_doc, s_o.place.quality); }
+    void counted() { // now, without waiting for the other thread
+        if (!m_count && !m_counting) return;
+        m_counting.reset(), m_count = false, m_pieces = pieces(m_doc, s_o.place.quality), m_channels = channelsOf(m_pieces);
+    }
+    void count(float dt) {
+        if (m_counting && m_counting->done) {
+            m_pieces = std::move(m_counting->found), m_channels = m_counting->channels, m_counting.reset();
+            showCount();
+        }
+        // a brush still changes its picture while it paints
+        if (!m_count || m_counting || m_pressed || (m_held && m_panel != Panel::Place)) { m_still = 0; return; }
+        if ((m_still += dt) < .1f) return;
+        m_count = false, m_counting = std::make_shared<Count>();
+        std::thread([c = m_counting, doc = m_doc, quality = s_o.place.quality] { c->found = pieces(doc, quality), c->channels = channelsOf(c->found), c->done = true; }).detach();
+    }
+    static size_t most() { return static_cast<size_t>(Mod::get()->getSettingValue<int64_t>("studio-max-objects")); }
+    void showCount() {
+        if (m_panel == Panel::Place) m_build = true;
+        if (m_objects) m_objects->setText(thousands(m_pieces.size()) + " objects"), m_objects->setColor(m_pieces.size() > most() ? kWarn : kText);
+    }
     void put() {
-        estimate();
+        counted();
         if (m_pieces.empty()) return say("There is nothing to place yet");
-        auto const most = static_cast<size_t>(Mod::get()->getSettingValue<int64_t>("studio-max-objects"));
+        auto const most = Window::most();
         auto go = [] {
             if (!s_open) return;
             auto w = s_open;
@@ -849,68 +923,59 @@ private:
 
     // == parts of the window
 
-    void box(CCRect r, ccColor3B c, GLubyte alpha = 255) {
-        auto l = CCLayerColor::create({c.r, c.g, c.b, alpha}, r.size.width, r.size.height);
-        l->setPosition(r.origin);
-        m_chrome->addChild(l);
-    }
-    void rounded(CCRect r, ccColor3B c, GLubyte alpha = 255, float corner = .16f) {
-        auto b = NineSlice::create("square02b_001.png");
-        b->setScaleMultiplier(corner);
-        b->setContentSize(r.size);
-        b->setPosition(r.origin + r.size / 2);
-        b->setColor(c), b->setOpacity(alpha);
-        m_chrome->addChild(b);
-    }
+    template <class T> T* put(T* node, CCPoint at) { node->setPosition(at), m_in->addChild(node); return node; }
+    static CCPoint middle(CCRect r) { return {r.getMidX(), r.getMidY()}; }
+    void box(CCRect r, ccColor3B c, GLubyte alpha = 255) { put(CCLayerColor::create({c.r, c.g, c.b, alpha}, r.size.width, r.size.height), r.origin); }
+    NineSlice* rounded(CCRect r, ccColor3B c, float corner = 3, GLubyte alpha = 255) { return put(look::rounded(r.size, c, corner, alpha), middle(r)); }
+    void corners(CCRect r, ccColor3B c, float corner) { put(slice("corners", r.size, c, 255, 6, corner), middle(r)); } // makes what is there round, `c` is what is around it
     void gradient2(CCRect r, ccColor4B from, ccColor4B to, CCPoint along) {
         auto g = CCLayerGradient::create(from, to, along);
-        g->setContentSize(r.size), g->setPosition(r.origin);
-        m_chrome->addChild(g);
+        g->setContentSize(r.size), put(g, r.origin);
     }
-    float text(std::string const& s, CCPoint at, ccColor3B c = kText, float anchor = 0, float width = 200, float scale = .5f) { // gives back how wide it is
-        auto l = Label::create(s, "chatFont.fnt");
-        l->setAnchorPoint({anchor, .5f}), l->setPosition(at), l->setColor(c);
-        l->setScale(std::min(scale, width / std::max(l->getContentWidth(), 1.f)));
-        m_chrome->addChild(l);
-        return l->getScaledContentWidth();
+    void card(CCRect r) {
+        put(shadow(r.size), middle(r) - CCPoint{0, 2});
+        rounded({r.origin.x - .5f, r.origin.y - .5f, r.size.width + 1, r.size.height + 1}, kLine, 6.5f), rounded(r, kCard, 6);
+        zone(r, "", "");
     }
-    void icon(char const* name, CCPoint at, float size, ccColor3B c = kText) {
-        auto s = CCSprite::create(fmt::format("{}/st-{}.png", Mod::get()->getID(), name).c_str());
-        if (!s) return;
-        s->setScale(size / s->getContentWidth()), s->setPosition(at), s->setColor(c);
-        m_chrome->addChild(s);
+    Label* text(std::string const& s, CCPoint at, ccColor3B c = kText, float anchor = 0, float width = 200, float size = 6.4f, bool bold = false) {
+        auto l = put(look::text(s, size, c, bold, width), at);
+        l->setAnchorPoint({anchor, .5f});
+        return l;
     }
+    void icon(char const* name, CCPoint at, float size, ccColor3B c = kText) { put(look::icon(name, size, c), at); }
     void zone(CCRect at, std::string id, std::string tip, std::function<void(CCPoint)> down = {}, std::function<void(CCPoint)> drag = {}, std::function<void()> up = {}) { m_zones.push_back({at, std::move(id), std::move(tip), std::move(down), std::move(drag), std::move(up)}); }
     void button(CCRect at, char const* picture, std::string id, std::string tip, std::function<void()> f, bool on = false, bool can = true) {
         if (on) rounded(at, kAccent);
-        icon(picture, at.origin + at.size / 2, std::min(at.size.width, at.size.height) * .68f, can ? kText : ccColor3B{92, 88, 106});
+        icon(picture, middle(at), std::min(at.size.width, at.size.height) * .64f, on ? kWhite : can ? kText : kOff);
         zone(at, std::move(id), std::move(tip), [this, f](CCPoint) { f(), m_build = true; });
     }
-    void textButton(CCRect at, std::string const& s, std::string tip, std::function<void()> f, bool on = false) {
+    void textButton(CCRect at, std::string const& s, std::string tip, std::function<void()> f, bool on = false, char const* picture = nullptr) {
         rounded(at, on ? kAccent : kButton);
-        text(s, at.origin + at.size / 2, kText, .5f, at.size.width - 6);
+        auto l = text(s, middle(at) + CCPoint{picture ? 6.f : 0.f, 0}, on ? kWhite : kText, .5f, at.size.width - (picture ? 18 : 6), 6.2f, on);
+        if (picture) icon(picture, {l->getPositionX() - l->getScaledContentWidth() / 2 - 7, at.getMidY()}, 8, on ? kWhite : kText);
         zone(at, s, std::move(tip), [this, f](CCPoint) { f(), m_build = true; });
     }
     // a bar that fills up with its name and value in it. `value` and what `set` gets go from 0 to 1
     void slider(CCRect at, std::string id, std::string const& shown, float value, std::function<void(float)> set, std::string tip = "", std::function<void()> done = {}) {
+        float const w = at.size.width, full = w * std::clamp(value, 0.f, 1.f);
         rounded(at, kDark);
-        float const w = at.size.width - 2;
-        if (value > .01f) rounded({at.origin.x + 1, at.origin.y + 1, std::max(4.f, w * std::min(value, 1.f)), at.size.height - 2}, kSoft, 120);
-        text(id, at.origin + CCPoint{5, at.size.height / 2}, kText, 0, w * .6f, .46f);
-        text(shown, at.origin + CCPoint{at.size.width - 5, at.size.height / 2}, kText, 1, w * .4f, .46f);
-        auto move = [this, w, set](CCPoint p) { set(std::clamp((p.x - 1) / w, 0.f, 1.f)), m_build = true; };
+        if (full > 3) rounded({at.origin.x, at.origin.y, full, at.size.height}, kSoft, 3, 125);
+        if (full > 3) rounded({at.origin.x + std::min(full, w - 1) - 2, at.origin.y + 2.5f, 1.4f, at.size.height - 5}, kWhite, .7f, 210);
+        text(id, at.origin + CCPoint{5, at.size.height / 2}, kText, 0, w * .6f, 5.9f);
+        text(shown, at.origin + CCPoint{w - 6, at.size.height / 2}, kWhite, 1, w * .4f, 5.9f, true);
+        auto move = [this, w, set](CCPoint p) { set(std::clamp(p.x / w, 0.f, 1.f)), m_build = true; };
         zone(at, id, std::move(tip), move, move, std::move(done));
     }
     TextInput* input(CCRect at, std::string const& value, std::string const& hint, std::function<void(std::string const&)> f, int most = 200) {
-        auto in = TextInput::create(CCSize{at.size.width / .5f, at.size.height / .5f}, hint, "chatFont.fnt");
-        in->setScale(.5f);
-        in->getBGSprite()->setColor(kDark), in->getBGSprite()->setOpacity(255);
+        rounded(at, kField);
+        auto in = TextInput::create(at.size, hint, "studio.fnt"_spr);
+        in->hideBG(), in->setFontScale(.62f), in->setPlaceholderScale(.62f);
+        in->setPadding({5, 0}), in->setAlignment(Label::Alignment::Left);
         in->setCommonFilter(CommonFilter::Any);
         in->setMaxCharCount(most);
         in->setString(value);
-        in->setPosition(at.origin + at.size / 2);
         in->setCallback([f](std::string const& s) { f(s); });
-        m_chrome->addChild(in);
+        put(in, middle(at));
         zone(at, hint, "");
         return in;
     }
@@ -923,21 +988,36 @@ private:
     void build() {
         m_chrome->removeAllChildren();
         m_zones.clear();
-        m_tip = nullptr, m_position = nullptr;
-        buildTop(), buildOptions(), buildTools(), buildColors(), buildLayers(), buildStatus();
+        m_position = m_zoomText = m_objects = nullptr, m_hint = m_pill = nullptr;
+        for (auto& side : m_sides) m_chrome->addChild(side = CCNode::create());
+        m_in = m_sides[Left], buildTools();
+        m_in = m_sides[Right], buildColors(), buildLayers();
+        m_in = m_sides[Low], buildHint(), buildLow();
+        m_in = m_sides[Up], buildTop(), buildOptions();
+        m_in = m_sides[Front];
         if (m_panel != Panel::None) buildPanel();
+        slide();
         geode::cocos::handleTouchPriorityWith(m_chrome, -601, true);
+    }
+    // everything comes in from its side, and a panel pops up
+    void slide() {
+        auto ease = [](float t) { t = 1 - std::clamp(t, 0.f, 1.f); return 1 - t * t * t; };
+        float const off = 1 - ease((m_time - m_opened) / .35f);
+        m_sides[Up]->setPositionY(60 * off), m_sides[Left]->setPositionX(-60 * off), m_sides[Right]->setPositionX(140 * off), m_sides[Low]->setPositionY(-40 * off);
+        float const size = .9f + .1f * ease((m_time - m_popped) / .16f);
+        auto const at = CCPoint{screen().width / 2, screen().height / 2};
+        m_sides[Front]->setScale(size), m_sides[Front]->setPosition(at * (1 - size));
     }
     void buildTop() {
         auto const win = screen();
-        float const y = win.height - kTop;
-        box({0, y, win.width, kTop}, kPanel), box({0, y, win.width, .5f}, kLine);
-        zone({0, y, win.width, kTop}, "", "");
-        gradient2({0, y + kTop - 1.5f, win.width, 1.5f}, {kAccent.r, kAccent.g, kAccent.b, 255}, {kSoft.r, kSoft.g, kSoft.b, 255}, {1, 0});
-        icon("studio", {13, y + kTop / 2}, 16, kAccent);
-        float x = 25 + text("Studio", {25, y + kTop / 2}, kText, 0, 60, .62f) + 8;
-        auto add = [&](char const* picture, std::string id, std::string tip, std::function<void()> f, bool can = true) { button({x, y + 2.5f, 17, 17}, picture, std::move(id), std::move(tip), std::move(f), false, can), x += 18; };
-        auto gap = [&] { box({x + 2, y + 5, .5f, kTop - 10}, kLine), x += 5; };
+        CCRect const all{kGap, win.height - kGap - kTop, win.width - 2 * kGap, kTop};
+        card(all);
+        float const y = all.getMaxY() - 11.5f;
+        box({all.origin.x + 6, y - 11, all.size.width - 12, .5f}, kLine);
+        icon("studio", {kGap + 13, y}, 15, kAccent);
+        float x = kGap + 24 + text("Studio", {kGap + 24, y}, kWhite, 0, 60, 8.2f, true)->getScaledContentWidth() + 6;
+        auto add = [&](char const* picture, std::string id, std::string tip, std::function<void()> f, bool can = true) { button({x, y - 8.5f, 17, 17}, picture, std::move(id), std::move(tip), std::move(f), false, can), x += 18; };
+        auto gap = [&] { box({x + 2.5f, y - 5, .5f, 10}, kLine), x += 6; };
         gap();
         add("new", "New", "New canvas", [this] { openPanel(Panel::New); });
         add("open", "Open", "Open a drawing (Ctrl+O)", [this] { open(); });
@@ -949,46 +1029,52 @@ private:
         add("undo", "Undo", "Undo (Ctrl+Z)", [this] { step(-1); }, m_now > 0);
         add("redo", "Redo", "Redo (Ctrl+Y)", [this] { step(1); }, m_now + 1 < static_cast<int>(m_history.size()));
         gap();
-        add("adjust", "Adjust", "Brightness, contrast, hue, blur and more", [this] { openPanel(Panel::Adjust); });
-        add("vectors", "Trace", "Turn the pixels into smooth shapes", [this] { openPanel(Panel::Trace); });
-        add("flip-x", "Flip", "Flip it left and right", [this] { change(Affine::scale(-1, 1)); });
-        add("flip-y", "Flip down", "Flip it up and down", [this] { change(Affine::scale(1, -1)); });
-        add("turn", "Turn", "Turn it by 90 degrees", [this] { change(Affine::turn(kPi / 2)); });
-        add("crop", "Crop", "Make the canvas as small as what is on it", [this] {
+        add("adjust", "Adjust", "Adjust colors\nBrightness, contrast, hue, blur and more", [this] { openPanel(Panel::Adjust); });
+        add("vectors", "Trace", "Turn into shapes\nMakes smooth shapes out of the pixels of this layer", [this] { openPanel(Panel::Trace); });
+        add("flip-x", "Flip", "Flip left and right", [this] { change(Affine::scale(-1, 1)); });
+        add("flip-y", "Flip down", "Flip up and down", [this] { change(Affine::scale(1, -1)); });
+        add("turn", "Turn", "Turn by 90 degrees", [this] { change(Affine::turn(kPi / 2)); });
+        add("crop", "Crop", "Crop\nMakes the canvas as small as what is on it", [this] {
             auto const b = content(m_canvas.shown);
             if (b.empty()) return say("The canvas is empty");
             m_corner = m_corner + CCPoint{b.x0 * m_doc.unit, -b.y0 * m_doc.unit};
             crop(m_doc, b), commit();
         });
-        button({win.width - 21, y + 2.5f, 17, 17}, "close", "Close", "Back to the editor, your drawing stays (Esc)", [this] { leave(); });
-        float const w = std::min(78.f, win.width - 24 - x);
-        CCRect const put{win.width - 25 - w, y + 3, w, kTop - 7};
-        rounded(put, kAccent);
-        icon("place", {put.getMinX() + 9, put.getMidY()}, 10, {255, 255, 255});
-        text("Place in level", {put.getMinX() + 17, put.getMidY()}, {255, 255, 255}, 0, w - 21, .5f);
-        zone(put, "Place in level", "Turn the drawing into objects", [this](CCPoint) { openPanel(Panel::Place); });
+        float right = all.getMaxX() - 21;
+        button({right, y - 8.5f, 17, 17}, "close", "Close", "Back to the editor (Esc)\nYour drawing stays", [this] { leave(); });
+        button({right -= 18, y - 8.5f, 17, 17}, "help", "Help", "Keys and tips (F1)", [this] { openPanel(Panel::Help); });
+        float const w = std::min(80.f, right - 5 - x);
+        CCRect const place{right - 5 - w, y - 7.5f, w, 15};
+        gradient2(place, {kAccent.r, kAccent.g, kAccent.b, 255}, {kSoft.r, kSoft.g, kSoft.b, 255}, {1, 0}), corners(place, kCard, 4);
+        icon("place", {place.getMinX() + 10, y}, 9, kWhite);
+        text("Place in level", {place.getMinX() + 18, y}, kWhite, 0, w - 22, 6.6f, true);
+        zone(place, "Place in level", "Place in level (Ctrl+Enter)\nTurns the drawing into objects", [this](CCPoint) { openPanel(Panel::Place); });
     }
     void buildOptions() {
         auto const win = screen();
-        float const y = win.height - kTop - kOptions, h = 13, py = y + 3;
-        box({0, y, win.width, kOptions}, {34, 32, 40}), box({0, y, win.width, .5f}, kLine);
-        zone({0, y, win.width, kOptions}, "", "");
+        float const h = 13, py = win.height - kGap - kTop + 2.7f, mid = py + h / 2;
         auto const& tool = kTools[static_cast<int>(s_o.tool)];
-        icon(tool.icon, {12, y + kOptions / 2}, 11, kAccent);
-        float x = 21 + text(tool.name, {21, y + kOptions / 2}, kText, 0, 80) + 10;
+        icon(tool.icon, {kGap + 13, mid}, 9.5f, kAccent);
+        float x = kGap + 24 + text(tool.name, {kGap + 24, mid}, kText, 0, 80, 6.6f, true)->getScaledContentWidth() + 9;
         auto slide = [&](char const* name, float& v, float lo, float hi, bool percent = false, float w = 74, bool curved = false) {
             float const part = (v - lo) / (hi - lo);
             slider({x, py, w, h}, name, percent ? fmt::format("{:.0f}%", v * 100) : shorter(v), curved ? std::sqrt(part) : part, [&v, lo, hi, percent, curved](float p) { float const now = lo + (hi - lo) * (curved ? p * p : p); v = percent ? std::round(now * 100) / 100 : std::round(now); });
             x += w + 4;
         };
         auto toggle = [&](char const* name, bool& v, char const* tip, float w = 40) { textButton({x, py, w, h}, name, tip, [&v] { v = !v; }, v), x += w + 4; };
+        auto help = [&] { text(tool.help, {x, mid}, kFaint, 0, win.width - x - kGap - 8, 5.8f); };
         switch (s_o.tool) {
-            case Tool::Brush: case Tool::Eraser:
+            case Tool::Brush: case Tool::Eraser: {
+                // how it will look
+                float const most = 11, r = std::clamp(s_o.size / 200 * most + 2, 2.f, most);
+                rounded({x, py, h, h}, kDark);
+                rounded({x + h / 2 - r / 2, mid - r / 2, r, r}, s_o.tool == Tool::Brush ? rgb(color()) : kFaint, r / 2, static_cast<GLubyte>(60 + 195 * s_o.opacity)), x += h + 4;
                 slide("Size", s_o.size, 1, 200, false, 84, true), slide("Hardness", s_o.hardness, 0, 1, true), slide("Opacity", s_o.opacity, .05f, 1, true);
-                toggle("Mirror", s_o.mirror, "Draws the same on the other side");
+                toggle("Mirror", s_o.mirror, "Mirror\nDraws the same on the other side");
                 break;
-            case Tool::Bucket: case Tool::Wand: slide("Tolerance", s_o.tolerance, 0, 1, true, 90); break;
-            case Tool::Gradient: toggle("Round", s_o.round, "From the middle to the outside"); break;
+            }
+            case Tool::Bucket: case Tool::Wand: slide("Tolerance", s_o.tolerance, 0, 1, true, 90), help(); break;
+            case Tool::Gradient: toggle("Round", s_o.round, "From the middle to the outside"), help(); break;
             case Tool::Star: {
                 slider({x, py, 74, h}, "Corners", std::to_string(s_o.corners), (s_o.corners - 3) / 17.f, [](float p) { s_o.corners = 3 + static_cast<int>(std::lround(p * 17)); }), x += 78;
                 slide("Inner", s_o.inner, .1f, 1, true);
@@ -997,195 +1083,294 @@ private:
             case Tool::Rect: case Tool::Ellipse:
                 toggle("Fill", s_o.fill, "Filled with the first color", 30), toggle("Outline", s_o.outline, "Around it, with the second color");
                 if (s_o.outline) slide("Width", s_o.width, 1, 60, false, 74, true);
+                if (s_o.tool != Tool::Star) help();
                 break;
-            case Tool::Line: case Tool::Pen: slide("Width", s_o.width, 1, 60, false, 74, true); break;
+            case Tool::Line: case Tool::Pen: slide("Width", s_o.width, 1, 60, false, 74, true), help(); break;
             case Tool::Text: {
-                input({x, py, 110, h}, s_o.text, "Your text", [](std::string const& s) { s_o.text = s; }), x += 114;
-                auto const n = static_cast<int>(fonts().size());
-                auto next = [this, n](int by) { if (n) s_o.font = (font() + by + n) % n; };
-                textButton({x, py, 12, h}, "<", "Font before", [next] { next(-1); }), x += 14;
-                rounded({x, py, 84, h}, kDark);
-                text(n ? fonts()[font()] : "no fonts", {x + 42, py + h / 2}, kText, .5f, 78), x += 86;
-                textButton({x, py, 12, h}, ">", "Next font", [next] { next(1); }), x += 16;
+                input({x, py, 120, h}, s_o.text, "Your text", [](std::string const& s) { s_o.text = s; }), x += 124;
+                CCRect const at{x, py, 96, h};
+                rounded(at, kDark), text(fonts().empty() ? "no fonts" : fonts()[font()], {x + 5, mid}, kText, 0, 78, 6);
+                icon("down", {at.getMaxX() - 8, mid}, 7, kFaint);
+                zone(at, "Font", "Choose a font", [this](CCPoint) { m_fontScroll = static_cast<float>(font() - 4), openPanel(Panel::Fonts); }), x += 100;
                 slide("Size", s_o.textSize, 6, 300, false, 66, true);
                 toggle("B", s_o.bold, "Bold", 14), toggle("I", s_o.italic, "Italic", 14);
-                if (win.width - x > 60) toggle("Outline", s_o.outline, "Around it, with the second color", 36);
+                if (win.width - x > 60) toggle("Outline", s_o.outline, "Around it, with the second color", 40);
                 break;
             }
             case Tool::Move:
                 if (auto s = chosen()) {
-                    textButton({x, py, 44, h}, "Recolor", "Gives it the first color, its outline the second", [this] { if (auto s = chosen(); s && usable()) s->fill = color(0), s->stroke = s->filled ? color(1) : color(0), commit(); }), x += 48;
+                    textButton({x, py, 44, h}, "Recolor", "Recolor\nGives it the first color, its outline the second", [this] { if (auto s = chosen(); s && usable()) s->fill = color(0), s->stroke = s->filled ? color(1) : color(0), commit(); }), x += 48;
                     if (s->closed) textButton({x, py, 36, h}, "Fill", "Filled", [this] { if (auto s = chosen(); s && usable()) s->filled = !s->filled, s->stroked |= !s->filled, commit(); }, s->filled), x += 40;
                     textButton({x, py, 40, h}, "Outline", "With an outline", [this] { if (auto s = chosen(); s && usable()) s->stroked = !s->stroked, s->filled |= !s->stroked && s->closed, s->stroked |= !s->closed, commit(); }, s->stroked), x += 44;
                     if (s->stroked) slider({x, py, 74, h}, "Width", shorter(s->width), std::sqrt(s->width / 60), [this](float p) { if (auto s = chosen()) s->width = std::max(.5f, std::round(p * p * 60)), redrawLayer(m_doc.active); }, "", [this] { commit(); }), x += 78;
                     break;
                 }
                 [[fallthrough]];
-            default: text(tool.help, {x, y + kOptions / 2}, kFaint, 0, win.width - x - 8, .46f);
+            default: help();
         }
     }
     void buildTools() {
-        float const top = screen().height - kTop - kOptions;
-        box({0, kStatus, kLeft, top - kStatus}, kPanel), box({kLeft - .5f, kStatus, .5f, top - kStatus}, kLine);
-        zone({0, kStatus, kLeft, top - kStatus}, "", "");
-        for (size_t i = 0; i < std::size(kTools); i++) {
-            auto const& t = kTools[i];
-            char const key = static_cast<char>(t.key);
-            button({3.f + i % 2 * 20.5f, top - 23 - static_cast<float>(i / 2) * 21, 19.5f, 19.5f}, t.icon, t.name, fmt::format("{} ({})\n{}", t.name, key, t.help), [this, i] { setTool(static_cast<Tool>(i)); }, static_cast<int>(s_o.tool) == static_cast<int>(i));
+        // first what looks around, then what paints, then what makes shapes
+        static constexpr Tool order[] = {Tool::Move, Tool::Hand, Tool::Brush, Tool::Eraser, Tool::Bucket, Tool::Gradient, Tool::Wand, Tool::Dropper, Tool::Rect, Tool::Ellipse, Tool::Star, Tool::Line, Tool::Pen, Tool::Text};
+        float const top = screen().height - 2 * kGap - kTop, h = 203, side = 18;
+        card({kGap, top - h, kLeft, h});
+        CCPoint const from{kGap + 3.5f, top - 4 - side};
+        auto at = [&](int i) { return from + CCPoint{i % 2 * (side + 1), -(i / 2) * (side + 1) - (i >= 2) * 5.f - (i >= 8) * 5.f}; };
+        for (int i = 0; i < 14; i++) if (order[i] == s_o.tool) m_pillTo = at(i) + CCPoint{side / 2, side / 2};
+        if (m_pillAt == CCPoint{}) m_pillAt = m_pillTo;
+        m_pill = put(look::rounded({side, side}, kAccent, 4), m_pillAt); // slides there, see update()
+        for (int i : {2, 8}) box({kGap + 7, at(i).y + side + 2.5f, kLeft - 14, .5f}, kLine);
+        for (int i = 0; i < 14; i++) {
+            auto const t = order[i];
+            auto const& info = kTools[static_cast<int>(t)];
+            CCRect const r{at(i).x, at(i).y, side, side};
+            icon(info.icon, middle(r), 11.5f, t == s_o.tool ? kWhite : kText);
+            zone(r, info.name, fmt::format("{} ({})\n{}", info.name, static_cast<char>(info.key), info.help), [this, t](CCPoint) { setTool(t); });
         }
-        // the two colors
-        float const y = top - 23 - 7 * 21 - 12;
-        for (int i : {1, 0}) {
-            CCRect const at = i ? CCRect{20, y - 10, 19, 19} : CCRect{7, y, 19, 19};
-            rounded({at.origin.x - 1.2f, at.origin.y - 1.2f, 21.4f, 21.4f}, i == s_o.picked ? ccColor3B{255, 255, 255} : kLine);
-            rounded(at, rgb(color(i)));
-            zone(at, i ? "Second color" : "First color", i ? "Second color: outlines and the end of gradients (X swaps them)" : "First color: brushes and filling (X swaps them)", [this, i](CCPoint) { s_o.picked = i, m_build = true; });
+        float const y = at(13).y - 26;
+        box({kGap + 7, y + 22, kLeft - 14, .5f}, kLine);
+        for (int i : {1, 0}) { // the two colors
+            CCRect const c = i ? CCRect{kGap + 18, y - 8, 17, 17} : CCRect{kGap + 7, y, 17, 17};
+            rounded({c.origin.x - 1.3f, c.origin.y - 1.3f, 19.6f, 19.6f}, i == s_o.picked ? kWhite : kCard, 4.5f), rounded(c, rgb(color(i)), 3.5f);
+            zone(c, i ? "Second color" : "First color", i ? "Second color\nOutlines and the end of gradients" : "First color\nBrushes and filling", [this, i](CCPoint) { s_o.picked = i, m_build = true; });
         }
-        float const dim = y - 30;
-        if (dim > kStatus + 4) {
-            icon("level", {9, dim + 5}, 9, kFaint);
-            CCRect const at{17, dim + 2, 25, 6};
-            rounded(at, kDark), rounded({at.origin.x, at.origin.y, std::max(4.f, 25 * (1 - s_o.dim)), 6}, kSoft);
-            auto set = [this](CCPoint p) { s_o.dim = 1 - std::clamp(p.x / 25, 0.f, 1.f), m_build = true; };
-            zone(at, "Level", "How much of the level you see behind it", set, set);
-        }
+        button({kGap + 28, y + 9.5f, 9, 9}, "swap", "Swap", "Swap the two colors (X)", [] { std::swap(s_o.color[0], s_o.color[1]), std::swap(s_o.alpha[0], s_o.alpha[1]); });
+        CCRect const dim{kGap + 15, y - 20, 23, 6};
+        icon("level", {kGap + 9, dim.getMidY()}, 8, kFaint);
+        rounded(dim, kDark), rounded({dim.origin.x, dim.origin.y, std::max(5.f, 23 * (1 - s_o.dim)), 6}, kSoft);
+        auto set = [this](CCPoint p) { s_o.dim = 1 - std::clamp(p.x / 23, 0.f, 1.f), m_build = true; };
+        zone({dim.origin.x, dim.origin.y - 2, 23, 10}, "Level", "Level behind it\nHow much of the level you see", set, set);
     }
+    static constexpr float kColors = 139; // how high that card is
     void buildColors() {
-        float const x = screen().width - kRight + 6, top = screen().height - kTop - kOptions, w = kRight - 12;
-        box({x - 6, kStatus, kRight, top - kStatus}, kPanel), box({x - 6, kStatus, .5f, top - kStatus}, kLine);
-        zone({x - 6, kStatus, kRight, top - kStatus}, "", "");
+        float const x = screen().width - kGap - kRight + 7, top = screen().height - 2 * kGap - kTop, w = kRight - 14;
+        card({x - 7, top - kColors, kRight, kColors});
         auto& c = s_o.color[s_o.picked];
         auto& alpha = s_o.alpha[s_o.picked];
-        CCRect const sv{x, top - 66, w, 61};
-        auto const hue = toColor({c.h, 1, 1});
+        CCRect const sv{x, top - 55, w, 48};
+        auto const hue = toColor({c.h, 1, 1}), full = toColor(c);
         gradient2(sv, {255, 255, 255, 255}, {hue.r, hue.g, hue.b, 255}, {1, 0});
         gradient2(sv, {0, 0, 0, 0}, {0, 0, 0, 255}, {0, -1});
-        auto ring = [&](CCPoint at, float r) { for (auto [size, shade] : {std::pair{r, ccColor3B{20, 20, 20}}, {r - 1, {255, 255, 255}}, {r - 2, rgb(toColor(c))}}) rounded({at.x - size, at.y - size, 2 * size, 2 * size}, shade, 255, size / 20); };
-        ring(sv.origin + CCPoint{c.s * w, c.v * sv.size.height}, 4);
+        corners(sv, kCard, 3.5f);
+        auto knob = [&](CCPoint at, float r, ccColor3B in) { for (auto [size, shade, a] : {std::tuple{r + .8f, ccColor3B{0, 0, 0}, 90}, {r, kWhite, 255}, {r - 1.2f, in, 255}}) rounded({at.x - size, at.y - size, 2 * size, 2 * size}, shade, size, static_cast<GLubyte>(a)); };
+        knob(sv.origin + CCPoint{std::clamp(c.s * w, 2.f, w - 2), std::clamp(c.v * sv.size.height, 2.f, sv.size.height - 2)}, 4, rgb(full));
         auto setSv = [this, &c, sv](CCPoint p) { c.s = std::clamp(p.x / sv.size.width, 0.f, 1.f), c.v = std::clamp(p.y / sv.size.height, 0.f, 1.f), m_build = true; };
         zone(sv, "Color", "", setSv, setSv);
-        float y = sv.getMinY() - 11;
-        for (int i = 0; i < 6; i++) { auto const a = toColor({i * 60.f, 1, 1}), b = toColor({i * 60.f + 60, 1, 1}); gradient2({x + w / 6 * i, y, w / 6, 8}, {a.r, a.g, a.b, 255}, {b.r, b.g, b.b, 255}, {1, 0}); }
-        auto mark = [&](float part, float at) { box({x + part * w - 1.5f, at - 1, 3, 10}, {20, 20, 20}), box({x + part * w - .75f, at - .5f, 1.5f, 9}, {255, 255, 255}); };
-        mark(c.h / 360, y);
+
+        float y = sv.getMinY() - 12;
+        constexpr float bar = 7;
+        for (int i = 0; i < 6; i++) { auto const a = toColor({i * 60.f, 1, 1}), b = toColor({i * 60.f + 60, 1, 1}); gradient2({x + w / 6 * i, y, w / 6, bar}, {a.r, a.g, a.b, 255}, {b.r, b.g, b.b, 255}, {1, 0}); }
+        corners({x, y, w, bar}, kCard, bar / 2);
+        auto along = [&](float part) { return CCPoint{x + std::clamp(part * w, bar / 2, w - bar / 2), y + bar / 2}; };
+        knob(along(c.h / 360), 4, rgb(hue));
         auto setHue = [this, &c, w](CCPoint p) { c.h = std::clamp(p.x / w, 0.f, .9999f) * 360, m_build = true; };
-        zone({x, y - 1, w, 10}, "Hue", "Hue", setHue, setHue);
+        zone({x, y - 1, w, bar + 2}, "Hue", "Hue", setHue, setHue);
         y -= 11;
-        for (int i = 0; i < 38; i++) box({x + i * w / 38, y + (i % 2) * 4.f, w / 38, 4}, {90, 88, 100}); // see-through
-        auto const full = toColor(c);
-        gradient2({x, y, w, 8}, {full.r, full.g, full.b, 0}, {full.r, full.g, full.b, 255}, {1, 0});
-        mark(alpha, y);
+        for (int i = 0; i < 32; i++) box({x + i * w / 32, y + (i % 2) * bar / 2, w / 32, bar / 2}, {96, 92, 108}); // see-through
+        gradient2({x, y, w, bar}, {full.r, full.g, full.b, 0}, {full.r, full.g, full.b, 255}, {1, 0}), corners({x, y, w, bar}, kCard, bar / 2);
+        knob(along(alpha), 4, rgb(full));
         auto setAlpha = [this, &alpha, w](CCPoint p) { alpha = std::clamp(std::round(p.x / w * 20) / 20, .05f, 1.f), m_build = true; };
-        zone({x, y - 1, w, 10}, "Alpha", fmt::format("Opacity: {:.0f}%", alpha * 100), setAlpha, setAlpha);
-        y -= 16;
-        rounded({x, y, 20, 12}, rgb(full));
-        input({x + 23, y, 48, 12}, fmt::format("{:02X}{:02X}{:02X}", full.r, full.g, full.b), "Hex", [&c](std::string const& s) { if (auto v = cc3bFromHexString(s, true)) c = toHsv({v.unwrap().r, v.unwrap().g, v.unwrap().b}); }, 7);
-        textButton({x + 74, y, w - 74, 12}, "Swap", "Swap the two colors (X)", [] { std::swap(s_o.color[0], s_o.color[1]), std::swap(s_o.alpha[0], s_o.alpha[1]); });
+        zone({x, y - 1, w, bar + 2}, "Alpha", "Opacity of the color", setAlpha, setAlpha);
+
+        y -= 17;
+        rounded({x, y, 16, 12}, rgb(full));
+        input({x + 19, y, 56, 12}, fmt::format("{:02X}{:02X}{:02X}", full.r, full.g, full.b), "Hex", [&c](std::string const& s) { if (auto v = cc3bFromHexString(s, true)) c = toHsv({v.unwrap().r, v.unwrap().g, v.unwrap().b}); }, 7);
+        text(fmt::format("{:.0f}%", alpha * 100), {x + w, y + 6}, kFaint, 1, 30, 6, true);
         static constexpr uint32_t swatches[] = {0x000000, 0x5A5A66, 0xB4B4C0, 0xFFFFFF, 0xE84E96, 0xFF8FBE, 0x966EEB, 0x5B3FC4, 0x3A6BFF, 0x4CC9F0, 0x35E08C, 0x1F9D55, 0xFFD050, 0xFF9F1C, 0xE5383B, 0x7A1F1F};
-        y -= 11;
+        constexpr float sh = 8;
+        float const each = (w + 2) / 8;
+        y -= sh + 6;
+        auto swatch = [&](int column, std::string id, std::optional<Color> k, std::string tip) {
+            CCRect const at{x + column * each, y, each - 2, sh};
+            if (!k) { rounded(at, kDark, 2); return; }
+            rounded(at, k->r + k->g + k->b < 60 ? kLine : rgb(*k), 2);
+            if (k->r + k->g + k->b < 60) rounded({at.origin.x + .4f, at.origin.y + .4f, at.size.width - .8f, sh - .8f}, rgb(*k), 1.8f); // or it can't be seen
+            zone(at, std::move(id), std::move(tip), [this, &c, k](CCPoint) { c = toHsv(*k), m_build = true; });
+        };
         for (int i = 0; i < 16; i++) {
-            Color const k{static_cast<uint8_t>(swatches[i] >> 16), static_cast<uint8_t>(swatches[i] >> 8), static_cast<uint8_t>(swatches[i])};
-            CCRect const at{x + i * w / 16, y, w / 16 - 1, 8};
-            box(at, rgb(k)), zone(at, fmt::format("swatch {}", i), "", [this, &c, k](CCPoint) { c = toHsv(k), m_build = true; });
+            if (i == 8) y -= sh + 2;
+            swatch(i % 8, fmt::format("swatch {}", i), Color{static_cast<uint8_t>(swatches[i] >> 16), static_cast<uint8_t>(swatches[i] >> 8), static_cast<uint8_t>(swatches[i])}, "");
         }
+        y -= sh + 5;
+        for (int i = 0; i < 8; i++) swatch(i, fmt::format("recent {}", i), i < static_cast<int>(s_o.recent.size()) ? std::optional(s_o.recent[i]) : std::nullopt, "Used last");
     }
     CCTexture2D* thumb(int i) {
         m_thumbs.resize(std::max(m_thumbs.size(), m_doc.layers.size()));
         if (!m_thumbs[i]) {
             auto const& from = m_canvas.look(m_doc, i);
-            constexpr int w = 48, h = 32;
+            constexpr int w = 84, h = 56;
             float const k = std::max(static_cast<float>(from.w) / w, static_cast<float>(from.h) / h);
-            Image tiny(w, h, {58, 56, 68});
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int s = 0; s < 4; s++) { // four points of each
-                float const px = (x + .25f + s % 2 * .5f - w / 2.f) * k + from.w / 2.f, py = (y + .25f + s / 2 * .5f - h / 2.f) * k + from.h / 2.f;
-                blend(tiny.at(x, y), from.get(static_cast<int>(std::floor(px)), static_cast<int>(std::floor(py))), 1.f / (4 - s));
+            Image tiny(w, h);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { // squares behind what is see-through
+                uint8_t const shade = (x / 7 + y / 7) % 2 ? 74 : 58;
+                tiny.at(x, y) = {shade, shade, static_cast<uint8_t>(shade + 10)};
+                for (int s = 0; s < 4; s++) { // four points of each
+                    float const px = (x + .25f + s % 2 * .5f - w / 2.f) * k + from.w / 2.f, py = (y + .25f + s / 2 * .5f - h / 2.f) * k + from.h / 2.f;
+                    blend(tiny.at(x, y), from.get(static_cast<int>(std::floor(px)), static_cast<int>(std::floor(py))), 1.f / (4 - s));
+                }
             }
             auto t = new CCTexture2D();
             t->initWithData(tiny.px.data(), kCCTexture2DPixelFormat_RGBA8888, w, h, {w, h});
+            smooth(t);
             m_thumbs[i] = t, t->release();
         }
         return m_thumbs[i];
     }
     void buildLayers() {
-        float const x = screen().width - kRight + 6, w = kRight - 12, top = screen().height - kTop - kOptions - 128;
+        float const x = screen().width - kGap - kRight + 7, w = kRight - 14, top = screen().height - 3 * kGap - kTop - kColors;
+        static constexpr float row = 18;
         auto l = m_doc.layer();
         if (!l) return;
-        box({x - 6, top, kRight, .5f}, kLine);
-        float y = top - 15;
-        slider({x, y, w - 14, 12}, "Opacity", fmt::format("{:.0f}%", l->opacity * 100), l->opacity, [this](float p) { m_doc.layer()->opacity = std::round(p * 20) / 20, redraw({0, 0, m_doc.w, m_doc.h}); }, "Of the chosen layer", [this] { commit(); });
-        button({x + w - 12, y, 12, 12}, "glow", "Glow", "Glow: adds its light to what is behind it, like Blending", [this] { m_doc.layer()->glow = !m_doc.layer()->glow, commit(); }, l->glow);
-        float const bottom = kStatus + 32, row = 19;
-        int const fits = std::max(1, static_cast<int>((y - 3 - bottom) / row)), n = static_cast<int>(m_doc.layers.size());
+        card({x - 7, kGap, kRight, top - kGap});
+        float y = top - 18;
+        slider({x, y, w - 15, 12}, "Opacity", fmt::format("{:.0f}%", l->opacity * 100), l->opacity, [this](float p) { m_doc.layer()->opacity = std::round(p * 20) / 20, redraw({0, 0, m_doc.w, m_doc.h}); }, "Opacity of the layer", [this] { commit(); });
+        button({x + w - 12, y, 12, 12}, "glow", "Glow", "Glow\nAdds its light to what is behind it, like Blending", [this] { m_doc.layer()->glow = !m_doc.layer()->glow, commit(); }, l->glow);
+        y -= 4;
+        int const fits = std::max(1, static_cast<int>((y - kGap - 20) / row)), n = static_cast<int>(m_doc.layers.size());
         m_scroll = std::clamp(m_scroll, 0.f, static_cast<float>(std::max(0, n - fits)));
-        y -= 3;
-        rounded({x - 2, y - fits * row, w + 4, fits * row}, kDark);
         for (int k = 0; k < fits; k++) {
             int const i = n - 1 - k - static_cast<int>(m_scroll);
             if (i < 0) break;
             auto& layer = m_doc.layers[i];
-            CCRect const at{x - 1, y - (k + 1) * row + .5f, w + 2, row - 1};
-            if (i == m_doc.active) rounded(at, kAccent, 110);
-            zone(at, fmt::format("layer {}", i), "", [this, i](CCPoint) { m_doc.active = i, m_shape = -1, m_build = true; });
-            button({x, at.origin.y + 3, 12, 12}, layer.visible ? "eye" : "eye-off", fmt::format("eye {}", i), "Show or hide it", [this, i] { m_doc.layers[i].visible = !m_doc.layers[i].visible, commit(); });
+            CCRect const at{x - 3, y - (k + 1) * row + .5f, w + 6, row - 1};
+            bool const on = i == m_doc.active;
+            if (on) rounded({at.origin.x - .5f, at.origin.y - .5f, at.size.width + 1, at.size.height + 1}, kAccent, 4), rounded(at, {84, 41, 72}, 3.5f);
+            auto drag = [this, i, fits, top = y, from = at.origin.y](CCPoint p) { // the line shows where it goes
+                if (m_rename >= 0) return;
+                float const now = (top - from - p.y) / row;
+                int const line = std::clamp(static_cast<int>(std::lround(now)), 0, fits) + static_cast<int>(m_scroll), all = static_cast<int>(m_doc.layers.size());
+                int const to = std::clamp(all - line, 0, all); // it goes below the one that is there now
+                m_drag = i, m_dropAt = to == i || to == i + 1 ? -1 : to;
+                m_drop->setPosition({screen().width - kGap - kRight / 2, top - (all - to - static_cast<int>(m_scroll)) * row});
+            };
+            zone(at, fmt::format("layer {}", i), "", [this, i](CCPoint) {
+                if (m_clicked == i && m_time - m_clickedAt < .35f) m_rename = i;
+                m_clicked = i, m_clickedAt = m_time;
+                m_doc.active = i, m_shape = -1, m_build = true;
+            }, drag, [this] { dropLayer(); });
+            button({x - 2, at.origin.y + 2.5f, 12, 12}, layer.visible ? "eye" : "eye-off", fmt::format("eye {}", i), "Show or hide", [this, i] { m_doc.layers[i].visible = !m_doc.layers[i].visible, commit(); });
             auto pic = CCSprite::createWithTexture(thumb(i));
             pic->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
-            pic->setScale(22 / pic->getContentWidth()), pic->setPosition({x + 25, at.getMidY()});
-            m_chrome->addChild(pic);
-            text(layer.name, {x + 39, at.getMidY()}, layer.visible ? kText : kFaint, 0, w - 66, .46f);
-            icon(layer.vector ? "vectors" : "pixels", {x + w - 20, at.getMidY()}, 8, kFaint);
-            button({x + w - 13, at.origin.y + 3, 12, 12}, layer.locked ? "lock" : "unlock", fmt::format("lock {}", i), "Lock it, so nothing changes it", [this, i] { m_doc.layers[i].locked = !m_doc.layers[i].locked, commit(); });
+            pic->setScale(21 / pic->getContentWidth()), put(pic, {x + 23, at.getMidY()});
+            corners({x + 12.5f, at.getMidY() - 7, 21, 14}, on ? ccColor3B{84, 41, 72} : kCard, 2);
+            if (i == m_rename) {
+                input({x + 36, at.origin.y + 2.5f, w - 37, 12}, layer.name, "Name", [this, i](std::string const& s) { m_doc.layers[i].name = m_history[m_now].layers[i].name = s; }, 24)->focus();
+                continue;
+            }
+            text(layer.name.empty() ? "No name" : layer.name, {x + 37, at.getMidY() + 3}, layer.visible ? kText : kOff, 0, w - 51, 6.2f, on);
+            text(layer.vector ? fmt::format("{} shape{}", layer.shapes.size(), layer.shapes.size() == 1 ? "" : "s") : "Pixels", {x + 37, at.getMidY() - 4}, layer.visible ? kFaint : kOff, 0, w - 51, 4.8f);
+            button({x + w - 11, at.origin.y + 2.5f, 12, 12}, layer.locked ? "lock" : "unlock", fmt::format("lock {}", i), "Lock\nNothing can change it then", [this, i] { m_doc.layers[i].locked = !m_doc.layers[i].locked, commit(); });
         }
-        input({x - 2, bottom - 15, w + 4, 12}, l->name, "Name", [this](std::string const& s) { m_doc.layer()->name = s, m_history[m_now].layers[m_doc.active].name = s; }, 24);
+        float const shown = static_cast<float>(fits) / n; // more than fit
+        if (shown < 1) rounded({x + w + 3.6f, y - fits * row * (m_scroll / n + shown), 1.6f, fits * row * shown}, kLine, .8f);
         float at = x - 2;
-        auto add = [&](char const* picture, char const* id, char const* tip, std::function<void()> f) { button({at, kStatus + 2, 14, 14}, picture, id, tip, std::move(f)), at += (w + 4) / 8; };
-        add("pixels", "Add pixels", "New layer of pixels, for brushes", [this] { m_doc.add(nextName(false), false), m_shape = -1, commit(); });
-        add("vectors", "Add shapes", "New layer of shapes, they stay sharp and can be changed later", [this] { m_doc.add(nextName(true), true), m_shape = -1, commit(); });
-        add("copy", "Duplicate", "Duplicate the shape or the layer (Ctrl+J)", [this] { duplicate(); });
-        add("up", "Up", "Bring the shape or the layer forward", [this] { raise(1); });
-        add("down", "Down", "Send the shape or the layer back", [this] { raise(-1); });
-        add("merge", "Merge", "Merge it with the layer below", [this] { mergeDown(); });
-        add("mirror", "Mirror layer", "Mirror the layer at the middle of the canvas", [this] { if (usable()) move(*m_doc.layer(), {-1, 0, 0, 1, static_cast<float>(m_doc.w), 0}), commit(); });
+        box({x, kGap + 18, w, .5f}, kLine);
+        auto add = [&](char const* picture, char const* id, char const* tip, std::function<void()> f) { button({at, kGap + 2.5f, 13.5f, 13.5f}, picture, id, tip, std::move(f)), at += (w + 4) / 8; };
+        add("pixels", "Add pixels", "New layer of pixels\nFor brushes and pictures", [this] { m_doc.add(nextName(false), false), m_shape = -1, commit(); });
+        add("vectors", "Add shapes", "New layer of shapes\nThey stay sharp and can be changed later", [this] { m_doc.add(nextName(true), true), m_shape = -1, commit(); });
+        add("copy", "Duplicate", "Duplicate (Ctrl+J)\nThe shape or the layer", [this] { duplicate(); });
+        add("up", "Up", "Bring forward\nThe shape or the layer. Layers can be dragged too", [this] { raise(1); });
+        add("down", "Down", "Send back\nThe shape or the layer. Layers can be dragged too", [this] { raise(-1); });
+        add("merge", "Merge", "Merge with the layer below", [this] { mergeDown(); });
+        add("mirror", "Mirror layer", "Mirror the layer\nAt the middle of the canvas", [this] { if (usable()) move(*m_doc.layer(), {-1, 0, 0, 1, static_cast<float>(m_doc.w), 0}), commit(); });
         add("trash", "Delete", "Delete the layer", [this] { removeLayer(); });
     }
-    void buildStatus() {
-        auto const win = screen();
-        box({0, 0, win.width, kStatus}, kDark), zone({0, 0, win.width, kStatus}, "", "");
-        m_position = Label::create("", "chatFont.fnt");
-        m_position->setAnchorPoint({0, .5f}), m_position->setPosition({6, kStatus / 2}), m_position->setScale(.45f), m_position->setColor(kFaint);
-        m_chrome->addChild(m_position);
-        text(fmt::format("{} x {} pixels = {} x {} blocks", m_doc.w, m_doc.h, shorter(m_doc.w * m_doc.unit / 30), shorter(m_doc.h * m_doc.unit / 30)), {win.width - 32, kStatus / 2}, kFaint, 1, 200, .45f);
-        textButton({win.width - 28, 1.5f, 24, kStatus - 3}, "Fit", "Show all of the canvas (Ctrl+0)", [this] { fit(); });
+    void dropLayer() {
+        int const from = std::exchange(m_drag, -1), to = std::exchange(m_dropAt, -1);
+        if (from < 0 || to < 0 || from >= static_cast<int>(m_doc.layers.size()) || to > static_cast<int>(m_doc.layers.size())) return;
+        auto& all = m_doc.layers;
+        if (to > from) std::rotate(all.begin() + from, all.begin() + from + 1, all.begin() + to), m_doc.active = to - 1;
+        else std::rotate(all.begin() + to, all.begin() + from, all.begin() + from + 1), m_doc.active = to;
+        commit();
+    }
+    void buildLow() {
+        auto const in = area();
+        bool const wide = in.size.width > 300;
+        float const w = wide ? 292 : 196, y = kGap + kLow / 2;
+        CCRect const all{in.getMidX() - w / 2, kGap, w, kLow};
+        card(all);
+        float x = all.origin.x + 3;
+        auto line = [&] { box({x + 2, y - 4, .5f, 8}, kLine), x += 7; };
+        auto by = [this](float f) { zoomBy(f, middle(area())); };
+        button({x, y - 6.5f, 13, 13}, "minus", "Zoom out", "Zoom out\nOr with the wheel", [by] { by(1 / 1.25f); }), x += 13;
+        m_zoomText = text("", {x + 12, y}, kText, .5f, 30, 6, true), x += 24;
+        button({x, y - 6.5f, 13, 13}, "plus", "Zoom in", "Zoom in\nOr with the wheel", [by] { by(1.25f); }), x += 14;
+        button({x, y - 6.5f, 13, 13}, "fit", "Fit", "Show all of the canvas (Ctrl+0)", [this] { fit(); }), x += 14;
+        line();
+        if (wide) m_position = text("", {x, y}, kFaint, 0, 40, 5.8f), x += 38, line();
+        text(wide ? fmt::format("{} × {}  ·  {} × {} blocks", m_doc.w, m_doc.h, shorter(m_doc.w * m_doc.unit / 30), shorter(m_doc.h * m_doc.unit / 30)) : fmt::format("{} × {}", m_doc.w, m_doc.h), {x, y}, kFaint, 0, wide ? 96 : 48, 5.8f), x += wide ? 98 : 50;
+        line();
+        icon("objects", {x + 4, y}, 8, kFaint);
+        m_objects = text("", {x + 11, y}, kText, 0, 60, 5.8f, true);
+        zone({x, y - 6, all.getMaxX() - x - 3, 12}, "Objects", fmt::format("So many objects it takes now\nYour limit is {}", thousands(most())));
+        showCount();
+    }
+    void buildHint() {
+        if (!m_empty || !m_path.empty() || m_panel != Panel::None) return;
+        auto const in = area();
+        float const words = in.size.width > 280 ? 102 : 0;
+        CCRect const at{in.getMidX() - 80 - words / 2, in.origin.y + 5, 160 + words, 20};
+        m_in->addChild(m_hint = CCNode::create());
+        auto const was = std::exchange(m_in, m_hint);
+        card(at);
+        if (words > 0) text("Draw something, or start with", {at.origin.x + 9, at.getMidY()}, kFaint, 0, 110, 6.2f);
+        float x = at.origin.x + 4 + words;
+        auto add = [&](char const* s, char const* picture, float w, std::function<void()> f) { textButton({x, at.origin.y + 3.5f, w, 13}, s, "", std::move(f), false, picture), x += w + 3; };
+        add("A picture", "picture", 54, [this] { askPicture(); }), add("Clipboard", "paste", 54, [this] { paste(); }), add("File", "open", 36, [this] { open(); });
+        m_in = was;
     }
     void buildPanel() {
         auto const win = screen();
-        zone({0, 0, win.width, win.height}, "", ""); // nothing behind it
-        bool const aside = m_panel == Panel::Adjust || m_panel == Panel::Trace; // to see what it does
-        float const w = 190, h = std::array{0.f, 112.f, 158.f, 100.f, 150.f}[static_cast<int>(m_panel)];
-        CCRect const at{aside ? win.width - kRight - w - 8 : (win.width - w) / 2, aside ? win.height - kTop - kOptions - h - 8 : (win.height - h) / 2, w, h};
-        if (!aside) box({0, 0, win.width, win.height}, {0, 0, 0}, 110);
-        rounded({at.origin.x - 1, at.origin.y - 1, w + 2, h + 2}, kAccent, 255, .25f), rounded(at, kPanel, 255, .25f);
-        float const x = at.origin.x + 8, inner = w - 16;
-        float y = at.getMaxY() - 11;
-        text(std::array{"", "New canvas", "Adjust", "Turn into shapes", "Place in level"}[static_cast<int>(m_panel)], {x, y}, kText, 0, inner, .62f);
+        struct Look { char const *title, *done; float w, h; };
+        static constexpr Look looks[] = {{}, {"New canvas", "Create", 200, 118}, {"Adjust colors", "Apply", 190, 172}, {"Turn into shapes", "Apply", 190, 104}, {"Place in level", "Place it", 216, 154}, {"", nullptr, 132, 176}, {"Keys and tips", nullptr, 340, 206}};
+        auto const& is = looks[static_cast<int>(m_panel)];
+        bool const aside = m_panel == Panel::Adjust || m_panel == Panel::Trace, list = m_panel == Panel::Fonts; // to see what it does
+        float const w = is.w, h = is.h;
+        // nothing behind it. next to a list a click closes it
+        zone({0, 0, win.width, win.height}, "", "", list || m_panel == Panel::Help ? [this](CCPoint) { closePanel(false); } : std::function<void(CCPoint)>{});
+        CCRect at{(win.width - w) / 2, (win.height - h) / 2, w, h};
+        if (aside) at.origin = CCPoint{area().getMaxX() - w, area().getMaxY() - h};
+        if (list) at.origin = CCPoint{std::min(192.f, win.width - w - kGap), area().getMaxY() - h + kGap};
+        if (!aside && !list) box({-win.width, -win.height, 3 * win.width, 3 * win.height}, {8, 6, 14}, 150);
+        card(at);
+        float const x = at.origin.x + 10, inner = w - 20;
+        float y = at.getMaxY() - 14;
+        text(is.title, {x, y}, kWhite, 0, inner, 8.4f, true);
         y -= 9;
-        auto row = [&](char const* name, std::string const& shown, float value, std::function<void(float)> set, char const* tip = "") { y -= 16, slider({x, y, inner, 13}, name, shown, value, std::move(set), tip); };
+        if (list) {
+            auto const& all = fonts();
+            constexpr int rows = 12;
+            constexpr float row = 14;
+            m_fontScroll = std::clamp(m_fontScroll, 0.f, std::max(0.f, static_cast<float>(all.size()) - rows));
+            for (int k = 0; k < rows && k + m_fontScroll < all.size(); k++) {
+                int const i = k + static_cast<int>(m_fontScroll);
+                CCRect const r{at.origin.x + 4, at.getMaxY() - 4 - (k + 1) * row, w - 11, row};
+                if (i == font()) rounded(r, kAccent);
+                text(all[i], {r.origin.x + 6, r.getMidY()}, i == font() ? kWhite : kText, 0, r.size.width - 12, 6.2f, i == font());
+                zone(r, fmt::format("font {}", i), "", [this, i](CCPoint) { s_o.font = i, closePanel(false); });
+            }
+            float const shown = std::min(1.f, static_cast<float>(rows) / std::max<size_t>(all.size(), 1)), high = h - 8, size = std::max(8.f, high * shown);
+            if (shown < 1) rounded({at.getMaxX() - 5, at.getMaxY() - 4 - size - (high - size) * m_fontScroll / (all.size() - rows), 2, size}, kLine, 1);
+            return;
+        }
+        auto row = [&](char const* name, std::string const& shown, float value, std::function<void(float)> set, char const* tip = "") { y -= 16.5f, slider({x, y, inner, 13.5f}, name, shown, value, std::move(set), tip); };
         auto number = [&](char const* name, int& v, int lo, int hi, std::string const& unit, char const* tip = "", bool live = false) {
             row(name, std::to_string(v) + unit, std::sqrt(static_cast<float>(v - lo) / (hi - lo)), [this, &v, lo, hi, live](float p) { int const now = lo + static_cast<int>(std::lround(p * p * (hi - lo))); if (now != v) { v = now, m_count = true; if (live) preview(); } }, tip);
         };
         auto half = [&](char const* name, float& v) { row(name, fmt::format("{:+.0f}%", v * 100), v / 2 + .5f, [this, &v](float p) { float const now = std::round((p * 2 - 1) * 20) / 20; if (now != v) v = now, preview(); }); };
         switch (m_panel) {
             case Panel::New:
-                number("Width", m_new.w, 1, 100, " blocks"), number("Height", m_new.h, 1, 60, " blocks"), number("Pixels per block", m_new.detail, 4, 120, "", "More is sharper. Shapes are always sharp in the level");
-                y -= 9;
-                text("Your drawing now gets replaced, save it if you need it", {x, y}, kFaint, 0, inner, .44f);
+                number("Width", m_new.w, 1, 100, " blocks"), number("Height", m_new.h, 1, 60, " blocks"), number("Pixels per block", m_new.detail, 4, 120, "", "More is sharper\nShapes are always sharp in the level");
+                y -= 10;
+                text("This replaces your drawing. Save it first if you need it", {x, y}, kWarn, 0, inner, 5.8f);
                 break;
             case Panel::Adjust: {
                 half("Brightness", m_adjust.brightness), half("Contrast", m_adjust.contrast), half("Saturation", m_adjust.saturation);
-                row("Hue", fmt::format("{:+.0f}", m_adjust.hue), m_adjust.hue / 360 + .5f, [this](float p) { m_adjust.hue = std::round((p - .5f) * 72) * 5, preview(); });
+                row("Hue", fmt::format("{:+.0f}°", m_adjust.hue), m_adjust.hue / 360 + .5f, [this](float p) { m_adjust.hue = std::round((p - .5f) * 72) * 5, preview(); });
                 number("Blur", m_adjust.blur, 0, 40, "", "Only for pixels", true), number("Steps per color", m_adjust.levels, 0, 16, "", "Fewer steps look like a poster", true);
-                y -= 16;
-                textButton({x, y, inner / 2 - 2, 13}, "Invert", "Turns every color around", [this] { m_adjust.invert = !m_adjust.invert, preview(); }, m_adjust.invert);
-                textButton({x + inner / 2 + 2, y, inner / 2 - 2, 13}, "Black and white", "No colors", [this] { m_adjust.gray = !m_adjust.gray, preview(); }, m_adjust.gray);
+                y -= 16.5f;
+                textButton({x, y, inner / 2 - 2, 13.5f}, "Invert", "Turns every color around", [this] { m_adjust.invert = !m_adjust.invert, preview(); }, m_adjust.invert);
+                textButton({x + inner / 2 + 2, y, inner / 2 - 2, 13.5f}, "Black and white", "No colors", [this] { m_adjust.gray = !m_adjust.gray, preview(); }, m_adjust.gray);
                 break;
             }
             case Panel::Trace:
@@ -1195,34 +1380,61 @@ private:
                 break;
             case Panel::Place: {
                 auto& p = s_o.place;
-                number("Pixel size", p.quality.cell, 1, 24, "", "Of pixel layers. Bigger ones need a lot fewer objects"), number("Colors", p.quality.colors, 2, 256, "", "Of every pixel layer. Fewer need fewer objects");
-                y -= 16;
+                number("Pixel size", p.quality.cell, 1, 24, "", "Size of the pixels in the level\nBigger ones need a lot fewer objects"), number("Colors", p.quality.colors, 2, 256, "", "Of every pixel layer\nFewer need fewer objects");
                 static constexpr std::pair<int, char const*> layers[] = {{-5, "B5"}, {-3, "B4"}, {-1, "B3"}, {1, "B2"}, {3, "B1"}, {5, "T1"}, {7, "T2"}, {9, "T3"}, {11, "T4"}};
-                auto now = std::find_if(std::begin(layers), std::end(layers), [&](auto& l) { return l.first == p.zLayer; });
-                if (now == std::end(layers)) now = layers + 4, p.zLayer = now->first;
-                float const third = (inner - 8) / 3;
-                textButton({x, y, third, 13}, fmt::format("Z layer {}", now->second), "Click for the next one", [&p, now] { p.zLayer = layers[(now - layers + 1) % std::size(layers)].first; });
-                textButton({x + third + 4, y, third, 13}, "Own group", "All of it gets a new group", [&p] { p.group = !p.group; }, p.group);
-                textButton({x + 2 * third + 8, y, third, 13}, "High detail", "Hidden in low detail mode", [&p] { p.highDetail = !p.highDetail; }, p.highDetail);
-                if (m_count) estimate();
-                y -= 22;
-                size_t const most = static_cast<size_t>(Mod::get()->getSettingValue<int64_t>("studio-max-objects"));
-                text(thousands(m_pieces.size()) + " objects", {x + inner / 2, y}, m_pieces.size() > most ? ccColor3B{255, 170, 80} : ccColor3B{120, 235, 160}, .5f, inner, .8f);
-                y -= 12;
-                text(fmt::format("and {} color channel{}", channelsOf(m_pieces), channelsOf(m_pieces) == 1 ? "" : "s"), {x + inner / 2, y}, kFaint, .5f, inner, .48f);
+                y -= 17;
+                text("Z layer", {x + 1, y + 7}, kFaint, 0, 26, 5.8f);
+                float const from = x + 28, each = (inner - 28) / 9;
+                rounded({from, y, inner - 28, 13.5f}, kDark);
+                for (int i = 0; i < 9; i++) {
+                    CCRect const r{from + i * each, y, each, 13.5f};
+                    bool const on = layers[i].first == p.zLayer;
+                    if (on) rounded(r, kAccent);
+                    text(layers[i].second, middle(r), on ? kWhite : kFaint, .5f, each - 2, 5.8f, on);
+                    zone(r, layers[i].second, "", [this, &p, i](CCPoint) { p.zLayer = layers[i].first, m_build = true; });
+                }
+                y -= 16.5f;
+                textButton({x, y, inner / 2 - 2, 13.5f}, "Own group", "All of it gets a new group", [&p] { p.group = !p.group; }, p.group);
+                textButton({x + inner / 2 + 2, y, inner / 2 - 2, 13.5f}, "High detail", "Hidden in low detail mode", [&p] { p.highDetail = !p.highDetail; }, p.highDetail);
+                y -= 15;
+                bool const many = m_pieces.size() > most();
+                text(thousands(m_pieces.size()) + " objects", {x + inner / 2, y}, many ? kWarn : kGood, .5f, inner, 11, true);
+                text(many ? fmt::format("over your limit of {}", thousands(most())) : fmt::format("{} color channel{}", m_channels, m_channels == 1 ? "" : "s"), {x + inner / 2, y - 11}, kFaint, .5f, inner, 5.8f);
                 break;
+            }
+            case Panel::Help: {
+                static constexpr std::pair<char const*, char const*> keys[] = {
+                    {"Wheel", "Zoom"}, {"Space", "Hold it to look around"}, {"Right click", "Take a color"}, {"Shift", "Squares, straight lines, steps"}, {"Ctrl", "Hold it to not snap to the canvas"}, {"[  ]", "Size of the brush"}, {"X", "Swap the two colors"}, {"Arrows", "Move by 1, with Shift by 10"}, {"Delete", "Delete the shape"},
+                    {"Ctrl Z", "Undo"}, {"Ctrl Y", "Redo"}, {"Ctrl J", "Duplicate"}, {"Ctrl V", "Picture from the clipboard"}, {"Ctrl S", "Save"}, {"Ctrl O", "Open"}, {"Ctrl 0", "Show all of the canvas"}, {"Ctrl Enter", "Place in level"}, {"Esc", "Let go, close"}};
+                for (int i = 0; i < 18; i++) {
+                    float const left = x + i / 9 * (inner / 2 + 4), line = y - 9 - i % 9 * 15.5f;
+                    cap(keys[i].first, {left, line});
+                    text(keys[i].second, {left + 48, line}, kText, 0, inner / 2 - 50, 6.2f);
+                }
+                text("Every tool has a letter, hold the mouse over it to see which one. Double click a layer to rename it, drag it to move it.", {x, at.origin.y + 20}, kFaint, 0, inner, 5.8f);
+                text("The drawing stays when you close the Studio.", {x, at.origin.y + 11}, kFaint, 0, inner, 5.8f);
+                zone(at, "", "", [this](CCPoint) { closePanel(false); });
+                return;
             }
             default: break;
         }
         float const half2 = inner / 2 - 2;
-        textButton({x, at.origin.y + 7, half2, 15}, "Cancel", "(Esc)", [this] { closePanel(false); });
-        textButton({x + half2 + 4, at.origin.y + 7, half2, 15}, m_panel == Panel::New ? "Create" : m_panel == Panel::Place ? "Place it" : "Apply", "(Enter)", [this] { closePanel(true); }, true);
+        textButton({x, at.origin.y + 9, half2, 16}, "Cancel", "Cancel (Esc)", [this] { closePanel(false); });
+        textButton({x + half2 + 4, at.origin.y + 9, half2, 16}, is.done, fmt::format("{} (Enter)", is.done), [this] { closePanel(true); }, true);
+    }
+    float cap(std::string const& key, CCPoint at) { // looks like the key
+        auto l = look::text(key, 5.6f, kWhite, true);
+        float const w = std::max(11.f, l->getScaledContentWidth() + 7);
+        rounded({at.x, at.y - 6, w, 11}, kDark), rounded({at.x, at.y - 5, w, 10.5f}, kButton);
+        put(l, {at.x + w / 2, at.y + .3f});
+        return w;
     }
 
     // == every frame
 
     void update(float dt) override {
         if (m_closing) return shut();
+        m_time += dt;
         if (m_pan && !m_held && mouse() != *m_pan && !m_pressed) { // the middle button gives no touches
             auto const at = mouse();
             if (s_o.tool != Tool::Hand && !m_space) objects()->setPosition(objects()->getPosition() + at - *m_pan), m_pan = at;
@@ -1232,48 +1444,67 @@ private:
         m_world->setPosition(at);
         m_world->setScale(to.getLength() / 100);
         m_world->setRotation(-CC_RADIANS_TO_DEGREES(std::atan2(to.y, to.x)));
+        count(dt);
+        if (m_rename >= 0 && !m_build && !CCIMEDispatcher::sharedDispatcher()->hasDelegate()) m_rename = -1, m_build = true; // done with Enter
         if (std::exchange(m_build, false)) build();
+        slide();
+        m_pillAt = m_pillAt + (m_pillTo - m_pillAt) * std::min(1.f, dt * 20);
+        if (m_pill) m_pill->setPosition(m_pillAt);
+        if (m_hint) m_hint->setVisible(!m_pressed);
+        m_drop->setVisible(m_dropAt >= 0);
         overlay();
         hover(dt);
     }
     void hover(float dt) {
-        m_hover->clear();
         auto const at = mouse();
         Zone const* z = nullptr;
         for (size_t i = m_zones.size(); i-- && !z;) if (m_zones[i].at.containsPoint(at)) z = &m_zones[i];
-        if (m_position) {
-            auto const c = toCanvas(at);
-            m_position->setText(fmt::format("{:.0f}%   {:.0f}, {:.0f}   {}", zoom() * 100, c.x, c.y, m_doc.layer() ? m_doc.layer()->name : ""));
-        }
+        if (m_zoomText) m_zoomText->setText(fmt::format("{:.0f}%", zoom() * 100));
+        if (m_position) { auto const c = toCanvas(at); m_position->setText(z ? "" : fmt::format("{:.0f}, {:.0f}", c.x, c.y)); }
         std::string const id = z ? z->id : "";
         if (id != m_hovered) m_hovered = id, m_hoverTime = 0, removeTip();
+        bool const lit = z && !id.empty() && z->at.size.height < 30;
+        float const now = m_glow->getOpacity(), to = lit ? m_held ? 40.f : 26.f : 0.f;
+        m_glow->setOpacity(static_cast<GLubyte>(std::lround(now + (to - now) * std::min(1.f, dt * 18))));
+        if (lit) m_glow->setContentSize(z->at.size), m_glow->setPosition(middle(z->at));
         if (!z || id.empty()) return;
-        if (!id.starts_with("layer") && z->at.size.height < 30) {
-            CCPoint p[] = {z->at.origin, {z->at.getMaxX(), z->at.getMinY()}, {z->at.getMaxX(), z->at.getMaxY()}, {z->at.getMinX(), z->at.getMaxY()}};
-            m_hover->drawPolygon(p, 4, {1, 1, 1, .08f}, 0, {0, 0, 0, 0});
-        }
         if (m_held) { removeTip(); return; }
-        if ((m_hoverTime += dt) > .45f && !m_keep && !z->tip.empty()) {
-            auto l = Label::create(z->tip, "chatFont.fnt");
-            l->setMaxWidth(320);
-            l->setScale(.48f);
-            CCSize const size = l->getScaledContentSize() + CCSize{10, 7};
-            auto node = CCNode::create();
-            for (auto [grow, c] : {std::pair{1.f, kLine}, {0.f, kDark}}) {
-                auto b = NineSlice::create("square02b_001.png");
-                b->setScaleMultiplier(.16f), b->setContentSize(size + CCSize{grow, grow}), b->setColor(c);
-                node->addChild(b);
-            }
-            node->addChild(l);
-            auto const win = screen();
-            bool const above = z->at.getMinY() < 60;
-            node->setPosition({std::clamp(z->at.getMidX(), size.width / 2 + 3, win.width - size.width / 2 - 3), above ? z->at.getMaxY() + size.height / 2 + 4 : z->at.getMinY() - size.height / 2 - 4});
-            if (z->at.size.height > 15 && z->at.getMaxX() < kLeft) node->setPosition({kLeft + size.width / 2 + 4, std::max(z->at.getMidY(), size.height / 2 + kStatus + 3)}); // tools have it next to them
-            addChild(node, 3);
-            m_keep = node;
-        }
+        if ((m_hoverTime += dt) > .4f && !m_keep && !z->tip.empty()) showTip(*z);
+    }
+    // "What it is (its key)\nand more about it"
+    void showTip(Zone const& z) {
+        auto const end = z.tip.find('\n');
+        std::string title = z.tip.substr(0, end), key;
+        if (auto const k = title.rfind(" ("); k != std::string::npos && title.ends_with(')')) key = title.substr(k + 2, title.size() - k - 3), title.resize(k);
+        auto node = CCNode::create();
+        auto const was = std::exchange(m_in, node);
+        auto name = look::text(title, 6.6f, kWhite, true), more = look::text(end == std::string::npos ? "" : z.tip.substr(end + 1), 5.8f, kFaint);
+        more->setMaxWidth(170 / .58f);
+        float w = name->getScaledContentWidth(), const high = end == std::string::npos ? 0 : more->getScaledContentHeight() + 3;
+        if (!key.empty()) w += 5 + std::max(11.f, look::text(key, 5.6f, kWhite, true)->getScaledContentWidth() + 7);
+        CCSize const size{std::max(w, high > 0 ? more->getScaledContentWidth() : 0) + 14, high + 19};
+        CCRect const r{-size.width / 2, -size.height / 2, size.width, size.height};
+        put(shadow(r.size), {0, -2}), rounded({r.origin.x - .5f, r.origin.y - .5f, size.width + 1, size.height + 1}, kLine, 5.5f), rounded(r, kDark, 5);
+        name->setAnchorPoint({0, .5f}), put(name, {r.origin.x + 7, r.getMaxY() - 9.5f});
+        if (!key.empty()) cap(key, {r.origin.x + 12 + name->getScaledContentWidth(), r.getMaxY() - 9.5f});
+        if (high > 0) more->setAnchorPoint({0, 1}), put(more, {r.origin.x + 7, r.getMaxY() - 17});
+        m_in = was;
+        auto const win = screen();
+        bool const above = z.at.getMinY() < 90;
+        node->setPosition({std::clamp(z.at.getMidX(), size.width / 2 + 4, win.width - size.width / 2 - 4), above ? z.at.getMaxY() + size.height / 2 + 5 : z.at.getMinY() - size.height / 2 - 5});
+        if (z.at.getMaxX() < kGap + kLeft && z.at.getMaxY() < win.height - kGap - kTop) node->setPosition({2 * kGap + kLeft + size.width / 2, std::max(z.at.getMidY(), size.height / 2 + kGap)}); // tools have it next to them
+        node->setScale(.9f), node->runAction(CCEaseOut::create(CCScaleTo::create(.1f, 1), 2));
+        addChild(node, 3);
+        m_keep = node;
     }
     void removeTip() { if (m_keep) m_keep->removeFromParent(), m_keep = nullptr; }
+    void chip(std::string const& s) { // next to the mouse
+        m_chip->setVisible(!s.empty()), m_chipBack->setVisible(!s.empty());
+        if (s.empty()) return;
+        m_chip->setText(s);
+        auto const at = mouse() + CCPoint{14 + m_chip->getScaledContentWidth() / 2, -12};
+        m_chip->setPosition(at), m_chipBack->setPosition(at), m_chipBack->setContentSize({m_chip->getScaledContentWidth() + 9, 12});
+    }
 
     void polyline(Loop const& l, bool closed, float width, ccColor4F c) {
         for (size_t i = 0; i + (closed ? 0 : 1) < l.size(); i++) m_over->drawSegment(toScreen(l[i]), toScreen(l[(i + 1) % l.size()]), width, c);
@@ -1283,6 +1514,24 @@ private:
         ccColor4F const white{1, 1, 1, .95f}, dark{0, 0, 0, .6f}, pink{kAccent.r / 255.f, kAccent.g / 255.f, kAccent.b / 255.f, 1};
         Loop const edge{{0, 0}, {static_cast<float>(m_doc.w), 0}, {static_cast<float>(m_doc.w), static_cast<float>(m_doc.h)}, {0, static_cast<float>(m_doc.h)}};
         polyline(edge, true, .9f, dark), polyline(edge, true, .4f, {1, 1, 1, .5f});
+        // darker around the canvas
+        m_shade->clear();
+        float const w = static_cast<float>(m_doc.w), h = static_cast<float>(m_doc.h), out = 2000 / zoom();
+        for (auto [a, b] : {std::pair{Vec{-out, -out}, Vec{w + out, 0}}, {{-out, h}, {w + out, h + out}}, {{-out, 0}, {0, h}}, {{w, 0}, {w + out, h}}}) {
+            CCPoint q[] = {toScreen(a), toScreen({b.x, a.y}), toScreen(b), toScreen({a.x, b.y})};
+            m_shade->drawPolygon(q, 4, {.04f, .03f, .06f, .5f}, 0, {0, 0, 0, 0});
+        }
+        for (auto [up, to] : m_guides) polyline(up ? Loop{{to, 0}, {to, h}} : Loop{{0, to}, {w, to}}, false, .5f, {kGood.r / 255.f, kGood.g / 255.f, kGood.b / 255.f, 1});
+        std::string size;
+        if (m_pressed && (s_o.tool == Tool::Rect || s_o.tool == Tool::Ellipse || s_o.tool == Tool::Star)) size = fmt::format("{:.0f} × {:.0f}", std::abs(m_to.x - m_from.x), std::abs(m_to.y - m_from.y));
+        if (m_pressed && s_o.tool == Tool::Line) size = fmt::format("{:.0f}", distance(m_from, m_to));
+        if (m_pressed && s_o.tool == Tool::Move && m_grab >= 0 && !(m_from == m_to)) if (auto f = frame()) {
+            auto const& m = f->at;
+            if (m_grab == 9) size = fmt::format("{:+.0f}, {:+.0f}", m.tx - m_start.tx, m.ty - m_start.ty);
+            else if (m_grab == 8) size = fmt::format("{:.0f}°", std::atan2(m.b, m.a) * 180 / kPi);
+            else size = fmt::format("{:.0f} × {:.0f}", std::hypot(m.a, m.b) * (f->hi.x - f->lo.x), std::hypot(m.c, m.d) * (f->hi.y - f->lo.y));
+        }
+        chip(size);
         if (s_o.mirror && (s_o.tool == Tool::Brush || s_o.tool == Tool::Eraser)) polyline({{m_doc.w / 2.f, 0}, {m_doc.w / 2.f, static_cast<float>(m_doc.h)}}, false, .3f, pink);
         auto const at = mouse();
         auto square = [&](CCPoint p, float r, ccColor4F c) { CCPoint q[] = {p + CCPoint{-r, -r}, p + CCPoint{r, -r}, p + CCPoint{r, r}, p + CCPoint{-r, r}}; m_over->drawPolygon(q, 4, c, 0, c); };
@@ -1358,6 +1607,8 @@ bool testImport(std::filesystem::path const& p) { return s_open->testImport(p); 
 void testKey(enumKeyCodes key, bool ctrl) { s_open->testKey(key, ctrl); }
 size_t testPieces() { return s_open->testPieces(); }
 bool testOpen() { return s_open; }
+void testMouse(std::optional<CCPoint> at) { s_open->testMouse(at); }
+CCPoint testWhere(std::string const& id) { return s_open->testWhere(id); }
 #endif
 
 } // namespace studio

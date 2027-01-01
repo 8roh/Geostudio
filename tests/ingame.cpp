@@ -98,6 +98,7 @@ void testKey(enumKeyCodes key, bool ctrl);
 size_t testPieces();
 bool testOpen();
 }
+namespace studio { CCPoint testWhere(std::string const& id); void testMouse(std::optional<CCPoint> at); }
 static void press(std::string const& id, CCPoint part = {.5f, .5f}) { check(studio::testClick(id, part), "the studio has " + id); }
 static std::filesystem::path in(std::string const& name) { return genie::fromGeode(Mod::get()->getSaveDir()) / name; }
 // how much of the picture looks like the canvas. `corner` and `scale` say where it is on the screen
@@ -130,6 +131,19 @@ static void compare(std::string const& what, CCPoint corner, float unit, float n
     image->saveToFile(genie::utf8(in(what + " placed.png")).c_str(), true);
     image->release();
     check(all > 50 && good >= need * all, fmt::format("{}: {} of {} points look the same, {:.1f} off on average, worst {}", what, good, all, all ? static_cast<double>(off) / all : 0, worst));
+}
+// the way the game itself sends them
+static void touch(std::initializer_list<CCPoint> points) {
+    auto t = new CCTouch();
+    auto set = [&] { auto s = CCSet::create(); s->addObject(t); return s; }; // the one who takes it also takes it out of there
+    size_t i = 0;
+    auto move = [&](CCPoint p) { auto const ui = CCDirector::get()->convertToUI(p); t->setTouchInfo(0, ui.x, ui.y); };
+    for (auto p : points) { move(p); i++ ? CCTouchDispatcher::get()->touchesMoved(set(), nullptr) : CCTouchDispatcher::get()->touchesBegan(set(), nullptr); }
+    CCTouchDispatcher::get()->touchesEnded(set(), nullptr);
+    t->release();
+}
+static void key(enumKeyCodes k, KeyboardModifier m = KeyboardModifier::None) {
+    for (auto a : {KeyboardInputData::Action::Press, KeyboardInputData::Action::Release}) { KeyboardInputData d(k, a, {}, 0, m); KeyboardInputEvent(k).send(d); }
 }
 static void studioSteps(auto& add) {
     using studio::Vec;
@@ -167,6 +181,10 @@ static void studioSteps(auto& add) {
         check(std::abs(d.layer()->shapes[0].at.tx - was.tx - 20) < .01f && std::abs(d.layer()->shapes[0].at.ty - was.ty - 10) < .01f, "a shape moves with the mouse");
         studio::testKey(KEY_Z, true);
         check(std::abs(studio::testDocument().layer()->shapes[0].at.tx - was.tx) < .01f, "undo brings it back");
+        studio::testDrag({{60, 60}}); // only that one
+        studio::testDrag({{60, 60}, {40, 60}, {23, 60}});
+        check(std::abs(studio::testDocument().layer()->shapes[0].at.tx - was.tx + 40) < .01f, "close to the edge it snaps to it");
+        studio::testKey(KEY_Z, true);
         press("Brush"), press("layer 0"), press("swatch 15");
         studio::testDrag({{10, 200}, {80, 180}, {140, 210}, {200, 170}});
         check(!d.layers[0].vector && studio::content(studio::testCanvas().look(d, 0)).empty() == false, "the brush paints pixels");
@@ -175,7 +193,27 @@ static void studioSteps(auto& add) {
         studio::testDrag({{0, 0}, {480, 270}});
         press("Move");
     });
-    add(1.2f, [] { shot("studio drawing"); press("Adjust"); });
+    add(.8f, [] { shot("studio drawing"); });
+    add(.1f, [] { // the layers
+        auto& d = studio::testDocument();
+        auto const names = [&] { std::string s; for (auto& l : d.layers) s += l.name + ","; return s; };
+        auto const was = names();
+        auto const low = studio::testWhere("layer 0"), high = studio::testWhere("layer 2");
+        check(d.layers.size() == 3, was), check(high.y > low.y + 30, "three rows");
+        touch({low, low + CCPoint{0, 10}, high + CCPoint{0, 12}});
+        check(d.active == 2 && names() != was && was.starts_with(d.layers[2].name), "a layer can be dragged to the top: " + names());
+        key(KEY_Z, KeyboardModifier::Control);
+        check(names() == was, "and undo puts it back");
+        touch({studio::testWhere("layer 1")}), touch({studio::testWhere("layer 1")});
+    });
+    add(.3f, [] { shot("studio rename"); touch({studio::testWhere("layer 0")}); });
+    add(.2f, [] { check(!CCIMEDispatcher::sharedDispatcher()->hasDelegate(), "the name is done after a click"); press("Text"), press("Font"); });
+    add(.3f, [] { shot("studio fonts"); press("font 1"); press("Font"); });
+    add(.1f, [] { press("font 0"); press("recent 1"); press("Zoom in"); press("Fit"); press("Help"); });
+    add(.4f, [] { shot("studio help"); press("Help"); press("Move"); studio::testMouse(studio::testWhere("Gradient")); });
+    add(.8f, [] { shot("studio tip"); studio::testMouse(studio::testWhere("Duplicate")); });
+    add(.8f, [] { shot("studio tip 2"); studio::testMouse(studio::testWhere("Redo")); });
+    add(.8f, [] { shot("studio tip 3"); studio::testMouse({}); press("Adjust"); });
     add(.2f, [] { shot("studio adjust"); press("Hue", {.7f, .5f}), press("Cancel"); press("Place in level"); });
     add(.2f, [] { shot("studio place"); report(fmt::format("{} objects with a gradient", studio::testPieces())); press("Cancel"); press("New"); });
     add(.2f, [] { shot("studio new"); press("Cancel"); press("eye 0"); press("Place in level"); });
@@ -211,19 +249,6 @@ static void studioSteps(auto& add) {
     });
 }
 
-// the way the game itself sends them
-static void touch(std::initializer_list<CCPoint> points) {
-    auto t = new CCTouch();
-    auto set = [&] { auto s = CCSet::create(); s->addObject(t); return s; }; // the one who takes it also takes it out of there
-    size_t i = 0;
-    auto move = [&](CCPoint p) { auto const ui = CCDirector::get()->convertToUI(p); t->setTouchInfo(0, ui.x, ui.y); };
-    for (auto p : points) { move(p); i++ ? CCTouchDispatcher::get()->touchesMoved(set(), nullptr) : CCTouchDispatcher::get()->touchesBegan(set(), nullptr); }
-    CCTouchDispatcher::get()->touchesEnded(set(), nullptr);
-    t->release();
-}
-static void key(enumKeyCodes k, KeyboardModifier m = KeyboardModifier::None) {
-    for (auto a : {KeyboardInputData::Action::Press, KeyboardInputData::Action::Release}) { KeyboardInputData d(k, a, {}, 0, m); KeyboardInputEvent(k).send(d); }
-}
 static double s_since;
 static void pictureSteps(auto& add) {
     add(.1f, [] { std::filesystem::remove(in("last.geostudio")); click("studio-open"_spr); });
@@ -236,7 +261,7 @@ static void pictureSteps(auto& add) {
         check(d.layers.size() == 2 && d.layer()->shapes.size() == 1, "a key chooses the rectangle and the mouse draws it");
         key(KEY_Z, KeyboardModifier::Control);
         check(studio::testDocument().layers.size() == 1, "Ctrl+Z");
-        touch({{33, 245}}); // the bucket, in the column on the left
+        touch({studio::testWhere("Bucket")});
     });
     add(.1f, [] {
         touch({{200, 200}});
@@ -275,10 +300,11 @@ static void pictureSteps(auto& add) {
         check(shapes.size() == 3, "with three shapes");
         auto const a = shapes[0].at, b = shapes[2].at;
         studio::testDrag({{240, 130}, {250, 130}, {260, 135}});
-        check(std::abs(shapes[0].at.tx - a.tx - 20) < .01f && std::abs(shapes[2].at.tx - b.tx - 20) < .01f && std::abs(shapes[2].at.ty - b.ty - 5) < .01f, "all of them move together");
+        auto const a2 = shapes[0].at, b2 = shapes[2].at; // as it may snap to the canvas they don't move by exactly that
+        check(std::abs(a2.tx - a.tx - 20) < 7 && std::abs((a2.tx - a.tx) - (b2.tx - b.tx)) < .01f && std::abs((a2.ty - a.ty) - (b2.ty - b.ty)) < .01f, "all of them move together");
         studio::testDrag({{260, 135}});
         studio::testDrag({{260, 135}, {250, 135}});
-        check(std::abs(shapes[0].at.tx - a.tx - 10) < .01f && std::abs(shapes[2].at.tx - b.tx - 20) < .01f, "and after a click only that one");
+        check(shapes[0].at.tx < a2.tx - 2 && shapes[2].at == b2, "and after a click only that one");
         studio::testKey(KEY_Z, true), studio::testKey(KEY_Z, true);
         check(studio::testDocument().layer()->shapes[2].at == b, "undo");
     });

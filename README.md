@@ -15,10 +15,11 @@ Press **Ctrl+Shift+P** in the editor, or the pink button in its upper left corne
 - **Pictures**: PNG, JPG, WebP, GIF, BMP or JPEG XL from a file, or Ctrl+V from the clipboard
 - **Vectors**: SVG files, rectangles, ellipses, stars, polygons, lines, a pen with curves, and text in every font of your computer. They stay sharp at any size and can be changed later
 - **Painting**: brush and eraser with size, hardness, opacity and mirror, bucket, gradients, magic eraser for backgrounds, eyedropper
-- **Layers** of pixels or shapes with opacity, glow, lock, order, merging and names
+- **Layers** of pixels or shapes with opacity, glow, lock and merging. Drag them to change their order, double click to rename
+- **Snapping** to the edges and the middle of the canvas, with guides and the size next to the mouse
 - **Adjusting**: brightness, contrast, saturation, hue, blur, posterize, invert, black and white
 - **Turn into shapes**: traces a picture into smooth shapes with sharp edges at any size (pixels usually need fewer objects)
-- **Placing**: shows the number of objects before you place them, in one color channel per opacity instead of hundreds, in a new group, all undone with one Ctrl+Z
+- **Placing**: the number of objects is always in view while you draw, in one color channel per opacity instead of hundreds, in a new group, all undone with one Ctrl+Z
 - The level stays visible behind the canvas, and the drawing is at exactly the place where its objects go
 - Undo for 60 steps, drawings can be saved as `.geostudio` files, and the last one is always kept
 
@@ -33,6 +34,9 @@ Press **Ctrl+Shift+P** in the editor, or the pink button in its upper left corne
 | Ctrl+S, Ctrl+O, Ctrl+V | Save, open, paste a picture |
 | Ctrl+J, Delete, arrows | Duplicate, delete, move by a pixel (Shift: 10) |
 | Ctrl+0 | Show all of the canvas |
+| Ctrl+Enter | Place in level |
+| Ctrl while moving | Do not snap |
+| F1 | All keys |
 
 ## Also in it
 
@@ -67,4 +71,4 @@ clang++ -std=c++23 -O2 tests/gaps.cpp -o gaps && ./gaps
 
 ## License
 
-[GPL-3.0](LICENSE), like Tinker. The parts from BetterEdit are under the [LGPL-3.0](licenses/BetterEdit-LGPL-3.0.txt). Thank you to HJfod, Alphalaneous and everyone who worked on the two. They did most of what is in here, but have nothing to do with this version: please report its bugs [here](https://github.com/8roh/geostudio/issues).
+[GPL-3.0](LICENSE), like Tinker. The parts from BetterEdit are under the [LGPL-3.0](licenses/BetterEdit-LGPL-3.0.txt), and the font is drawn from [Inter](https://github.com/rsms/inter), under the [OFL](licenses/Inter-OFL-1.1.txt). Thank you to HJfod, Alphalaneous and everyone who worked on the two. They did most of what is in here, but have nothing to do with this version: please report its bugs [here](https://github.com/8roh/geostudio/issues).

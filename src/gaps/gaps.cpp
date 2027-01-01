@@ -2,15 +2,16 @@
 #include "record.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/ui/NineSlice.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <studio/look.hpp>
 #include <thread>
 
 using namespace geode::prelude;
 
 namespace eut {
 
-static constexpr ccColor3B kBack{30, 18, 74}, kPanel{20, 12, 50}, kCard{42, 28, 96}, kButton{92, 70, 184}, kOff{66, 54, 110}, kActive{232, 78, 150}, kPink{255, 143, 190}, kYellow{255, 208, 80}, kGreen{110, 230, 150}, kText{196, 186, 232}, kWhite{255, 255, 255};
+using namespace look;
+static constexpr ccColor3B kBad{255, 143, 190}, kYellow{255, 208, 80};
 
 static void say(std::string const& text, bool good = false) { Notification::create(text, good ? NotificationIcon::Success : NotificationIcon::Info)->show(); }
 static std::string number(double v, int places = 3) {
@@ -130,7 +131,7 @@ class Panel : public CCLayer {
     CCNode* m_body = nullptr;
     CCMenu* m_menu = nullptr;
     CCDrawNode* m_draw = nullptr;
-    CCLabelBMFont *m_answer = nullptr, *m_detail = nullptr, *m_status = nullptr;
+    Label *m_answer = nullptr, *m_detail = nullptr, *m_status = nullptr;
     float m_y = 0;
     bool m_dirty = true, m_redraw = true, m_closing = false;
     std::optional<CCPoint> m_start, m_end, m_dragged;
@@ -163,12 +164,9 @@ private:
         setPosition(s_at);
         ignoreAnchorPointForPosition(false);
         setAnchorPoint({0, .5f});
-        // glow, border and a light that falls from the top, like Genie has it
-        for (auto [grow, color, opacity] : {std::tuple{14.f, kActive, 22}, {8.f, kActive, 45}, {3.f, kPink, 255}, {0.f, kBack, 255}}) addChildAtPosition(box({kWidth + grow, kHeight + grow}, color, .4f + grow / 60, static_cast<GLubyte>(opacity)), Anchor::Center, {0, 0}, false);
-        auto light = CCLayerGradient::create({120, 70, 220, 120}, {120, 70, 220, 0});
-        light->setContentSize({kWidth - 6, 80});
-        light->setPosition({3, kHeight - 82});
-        addChild(light);
+        addChildAtPosition(shadow({kWidth, kHeight}), Anchor::Center, {0, -2}, false);
+        addChildAtPosition(rounded({kWidth + 1, kHeight + 1}, kLine, 6.5f), Anchor::Center, {0, 0}, false);
+        addChildAtPosition(rounded({kWidth, kHeight}, look::kCard, 6), Anchor::Center, {0, 0}, false);
         m_draw = CCDrawNode::create();
         m_draw->m_bUseArea = false;
         m_draw->setID("drawing"_spr);
@@ -215,67 +213,52 @@ private:
             m_dirty = true;
         }
         if (std::exchange(m_dirty, false)) build(); // not from inside of its own buttons
-        if (m_status && m_search) m_status->setString(fmt::format("Looking for a way, {:.0f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - m_search->began).count()).c_str());
+        if (m_status && m_search) m_status->setText(fmt::format("Looking for a way, {:.0f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - m_search->began).count()));
         if (std::exchange(m_redraw, false)) mark();
     }
 
     // == parts
 
-    static NineSlice* box(CCSize size, ccColor3B color, float corner = .3f, GLubyte opacity = 255) {
-        auto b = NineSlice::create("square02b_001.png");
-        b->setScaleMultiplier(corner);
-        b->setContentSize(size);
-        b->setColor(color);
-        b->setOpacity(opacity);
-        return b;
-    }
     static CCNode* fitted(CCNode* node, float size) {
         node->setScale(size / std::max(node->getContentWidth(), node->getContentHeight()));
         return node;
     }
     // everything in the panel stands on one of these
-    void card(float x, float top, float width, float height, ccColor3B color = kCard) {
-        auto b = box({width, height}, color, .22f);
+    void card(float x, float top, float width, float height, ccColor3B color = kDark) {
+        auto b = rounded({width, height}, color, 4);
         b->setPosition({x + width / 2, top - height / 2});
         m_body->addChild(b);
     }
-    CCLabelBMFont* text(std::string const& s, float x, ccColor3B color = kText, float width = kInner - 12, float scale = .58f, char const* font = "chatFont.fnt") {
-        auto l = CCLabelBMFont::create(s.c_str(), font);
+    static void fit(Label* l, float width, float size) { l->setScale(std::min(size / 10, width / std::max(l->getContentWidth(), 1.f))); }
+    Label* text(std::string const& s, float x, ccColor3B color = kText, float width = kInner - 12, float size = 6.4f, bool bold = false) {
+        auto l = look::text(s, size, color, bold, width);
         l->setAnchorPoint({0, .5f});
         l->setPosition({x, m_y});
-        l->setColor(color);
-        l->limitLabelWidth(width, scale, .1f);
         m_body->addChild(l);
         return l;
     }
-    static CCLabelBMFont* align(CCLabelBMFont* l, float anchor) { return l->setAnchorPoint({anchor, .5f}), l; }
-    // sticks out a bit: dark edge below and shiny on top
-    CCMenuItem* button(std::string const& name, float x, float width, std::function<void()> f, bool strong = false, CCNode* picture = nullptr, float height = 17) {
+    static Label* align(Label* l, float anchor) { return l->setAnchorPoint({anchor, .5f}), l; }
+    CCMenuItem* button(std::string const& name, float x, float width, std::function<void()> f, bool strong = false, CCNode* picture = nullptr, float height = 16, bool flat = false) {
         auto node = CCNode::create();
         node->setContentSize({width, height});
-        auto const color = strong ? kActive : kButton;
-        node->addChildAtPosition(box({width, height}, {static_cast<GLubyte>(color.r / 2), static_cast<GLubyte>(color.g / 2), static_cast<GLubyte>(color.b / 2)}, .2f), Anchor::Center, {0, -1.5f}, false);
-        node->addChildAtPosition(box({width, height}, color, .2f), Anchor::Center, {0, 0}, false);
-        node->addChildAtPosition(box({width - 4, height / 2 - 1}, kWhite, .12f, 30), Anchor::Center, {0, height / 4 - 1}, false);
+        if (!flat || strong) node->addChildAtPosition(rounded({width, height}, strong ? kAccent : kButton, 3.5f), Anchor::Center, {0, 0}, false);
         if (picture && name.starts_with('#')) node->addChildAtPosition(picture, Anchor::Center, {0, 0}, false); // just that
         else {
-            auto l = CCLabelBMFont::create(name.c_str(), "bigFont.fnt");
-            l->limitLabelWidth(width - (picture ? 22 : 8), .33f, .1f);
-            node->addChildAtPosition(l, Anchor::Center, {picture ? 7.f : 0.f, 1}, false);
+            auto l = look::text(name, 6.6f, strong ? kWhite : flat ? kFaint : kText, strong, width - (picture ? 22 : 8));
+            node->addChildAtPosition(l, Anchor::Center, {picture ? 8.f : 0.f, 0}, false);
             if (picture) node->addChildAtPosition(picture, Anchor::Center, {-l->getScaledContentWidth() / 2 - 2, 0}, false);
         }
         auto item = CCMenuItemExt::createSpriteExtra(node, [this, f](auto) { f(); m_dirty = m_redraw = true; });
+        item->m_scaleMultiplier = 1.06f;
         item->setPosition({x + width / 2, m_y});
         item->setID(name.starts_with('#') ? name.substr(1) : name);
         m_menu->addChild(item);
         return item;
     }
     void input(double value, float x, float width, std::function<void(double)> f) {
-        auto in = TextInput::create(width / .7f, "0", "chatFont.fnt");
-        in->setScale(.7f);
-        in->getBGSprite()->setColor(kPanel);
-        in->getBGSprite()->setOpacity(255);
-        in->getBGSprite()->setContentHeight(18 / .7f / in->getBGSprite()->getScale()); // as high as the buttons
+        card(x, m_y + 8, width, 16, kField);
+        auto in = TextInput::create(CCSize{width, 16}, "0", "studio.fnt"_spr);
+        in->hideBG(), in->setFontScale(.66f), in->setPlaceholderScale(.66f);
         in->setCommonFilter(CommonFilter::Float);
         in->setString(number(value, 5));
         in->setPosition({x + width / 2, m_y});
@@ -295,32 +278,20 @@ private:
         m_body->addChild(m_menu, 1);
 
         m_y = kHeight - 13;
-        auto logo = fitted(CCSprite::create("gaps.png"_spr), 17);
+        auto logo = fitted(CCSprite::create("gaps.png"_spr), 15);
         logo->setAnchorPoint({.5f, .5f}), logo->setPosition({17, m_y});
         m_body->addChild(logo);
-        text("Gap Tools", 29, kWhite, 150, .42f, "bigFont.fnt");
-        auto x = CCMenuItemExt::createSpriteExtra(fitted(CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png"), 18), [this](auto) { m_closing = true; });
-        x->setPosition({kWidth - 14, m_y});
+        text("Gap Tools", 29, kWhite, 150, 8.6f, true);
+        auto cross = CCNode::create();
+        cross->setContentSize({16, 16}), cross->addChildAtPosition(look::icon("close", 11), Anchor::Center, {0, 0}, false);
+        auto x = CCMenuItemExt::createSpriteExtra(cross, [this](auto) { m_closing = true; });
+        x->setPosition({kWidth - 15, m_y});
         x->setID("X");
         m_menu->addChild(x);
 
         m_y -= 22;
-        card(kLeft, m_y + 10, kInner, 20, kPanel); // the tabs
-        for (int i = 0; i < 3; i++) {
-            char const* name = std::array{"Limits", "Gaps", "Pathfinder"}[i];
-            float const width = (kInner - 4) / 3, left = kLeft + 2 + width * i;
-            if (i == s_tab) { button(name, left, width, [] {}, true, nullptr, 16); continue; }
-            auto l = CCLabelBMFont::create(name, "bigFont.fnt");
-            l->setColor(kText);
-            l->setScale(.33f);
-            auto node = CCNode::create();
-            node->setContentSize({width, 16});
-            node->addChildAtPosition(l, Anchor::Center, {0, 1}, false);
-            auto item = CCMenuItemExt::createSpriteExtra(node, [this, i](auto) { s_tab = i, m_dirty = m_redraw = true; });
-            item->setPosition({left + width / 2, m_y});
-            item->setID(name);
-            m_menu->addChild(item);
-        }
+        card(kLeft, m_y + 10, kInner, 20); // the tabs
+        for (int i = 0; i < 3; i++) button(std::array{"Limits", "Gaps", "Pathfinder"}[i], kLeft + 2 + (kInner - 4) / 3 * i, (kInner - 4) / 3, [i] { s_tab = i; }, i == s_tab, nullptr, 16, true);
         m_y -= 22;
         static constexpr char const* icons[] = {"icon", "ship", "ball", "bird", "dart", "robot", "spider", "swing"};
         button(kModes[s_setup.mode], kLeft, 66, [] { s_setup.mode = (s_setup.mode + 1) % 8; }, false, fitted(CCSprite::createWithSpriteFrameName(fmt::format("gj_{}Btn_on_001.png", icons[s_setup.mode]).c_str()), 13));
@@ -350,17 +321,17 @@ private:
         card(kLeft, top, kInner, top - low);
         for (size_t i = 0; i < rows.size(); i++) {
             m_y = top - 2 - each * (i + .5f);
-            if (i % 2) card(kLeft + 3, m_y + each / 2, kInner - 6, each, kBack);
-            text(rows[i].first, kLeft + 7, kText, 75);
+            if (i % 2) card(kLeft + 3, m_y + each / 2, kInner - 6, each, look::kCard);
+            text(rows[i].first, kLeft + 7, kFaint, 75);
             align(text(rows[i].second, kWidth - kLeft - 7, kWhite, 122), 1);
         }
         for (int kind : {Blocks, Spikes}) {
             float const x = kLeft + kind * (kInner + 4) / 2, width = (kInner - 4) / 2;
-            card(x, low - 4, width, low - 12, kPanel);
+            card(x, low - 4, width, low - 12);
             m_y = low - 10;
-            align(text(kind == Blocks ? "Tightest gap, blocks" : "Tightest gap, spikes", x + width / 2, kText, width - 8, .5f), .5f);
+            align(text(kind == Blocks ? "Tightest gap, blocks" : "Tightest gap, spikes", x + width / 2, kFaint, width - 8, 5.8f), .5f);
             m_y = low - 21;
-            align(text(number(leastGap(s_setup, kind), 4), x + width / 2, kYellow, width - 8, .42f, "bigFont.fnt"), .5f);
+            align(text(number(leastGap(s_setup, kind), 4), x + width / 2, kYellow, width - 8, 9, true), .5f);
         }
     }
     // what the gap in the box takes
@@ -368,12 +339,12 @@ private:
         if (!m_answer) return;
         double const tps = tpsOf(s_setup, s_gap, s_kind), room = s_gap - 2 * s_setup.half(s_kind);
         bool const wave = s_setup.mode == sim::Wave;
-        m_answer->setString(tps ? rateText(tps).c_str() : "Impossible");
-        m_answer->setColor(tps ? kGreen : kPink);
-        m_answer->limitLabelWidth(88, .5f, .1f);
-        m_detail->setString((!tps ? fmt::format("needs more than {}", number(2 * s_setup.half(s_kind)))
-            : fmt::format("{}{} free around the {}", wave && tps > kLeastTps ? fmt::format("{:.0f} to be safe\n", std::min(2 * tps, kMaxTps)) : "", number(room, 5), wave && !s_kind ? "middle" : "hitbox")).c_str());
-        m_detail->limitLabelWidth(98, .52f, .1f);
+        m_answer->setText(tps ? rateText(tps) : "Impossible");
+        m_answer->setColor(tps ? kGood : kBad);
+        fit(m_answer, 88, 10.5f);
+        m_detail->setText(!tps ? fmt::format("needs more than {}", number(2 * s_setup.half(s_kind)))
+            : fmt::format("{}{} free around the {}", wave && tps > kLeastTps ? fmt::format("{:.0f} to be safe\n", std::min(2 * tps, kMaxTps)) : "", number(room, 5), wave && !s_kind ? "middle" : "hitbox"));
+        fit(m_detail, 98, 5.8f);
     }
     static CCNode* picture(int kind) {
         static constexpr int ids[] = {1, 8, 289, 291}; // like kKinds
@@ -394,11 +365,11 @@ private:
         align(text(fmt::format("{}", s_columns), 183, kWhite, 18), .5f);
         button("+", 194, 16, [] { s_columns = std::min(100, s_columns + 1); });
         m_y -= 15;
-        card(kLeft, m_y, kInner, 29, kPanel);
+        card(kLeft, m_y, kInner, 29);
         m_y -= 14.5f;
-        m_answer = text(" ", kLeft + 8, kGreen, 88, .5f, "bigFont.fnt");
-        m_detail = align(text(" ", kWidth - kLeft - 8), 1);
-        m_detail->setAlignment(kCCTextAlignmentRight);
+        m_answer = text(" ", kLeft + 8, kGood, 88, 10.5f, true);
+        m_detail = align(text(" ", kWidth - kLeft - 8, kFaint), 1);
+        m_detail->setAlignment(Label::Alignment::Right);
         answer();
         m_y -= 26;
         button("Make it here", kLeft, 102, [this, editor] {
@@ -414,7 +385,7 @@ private:
             s_gap = m_gap->hi - m_gap->lo, s_kind = m_gap->kind;
         });
         m_y -= 17;
-        align(text(m_gap ? fmt::format("This gap goes from y {} to {}", number(m_gap->lo, 4), number(m_gap->hi, 4)) : "It gets made in the middle of the screen", kWidth / 2, m_gap ? kYellow : kText, kInner, .52f), .5f);
+        align(text(m_gap ? fmt::format("This gap goes from y {} to {}", number(m_gap->lo, 4), number(m_gap->hi, 4)) : "It gets made in the middle of the screen", kWidth / 2, m_gap ? kYellow : kFaint, kInner, 5.8f), .5f);
     }
     bool measure(CCArray* objects) {
         std::vector<Edge> all;
@@ -442,15 +413,15 @@ private:
         });
         button("End here", 114, 97, [this, editor] { m_end = middleOfScreen(editor), m_path.clear(); });
         m_y -= 16;
-        align(text(m_start ? fmt::format("x {:.0f}, y {:.1f}", m_start->x, m_start->y) : "the middle of the screen", 61.5f, m_start ? kGreen : kText, 95, .52f), .5f);
-        align(text(m_end ? fmt::format("x {:.0f}", m_end->x) : "not set", 162.5f, m_end ? kGreen : kText, 95, .52f), .5f);
+        align(text(m_start ? fmt::format("x {:.0f}, y {:.1f}", m_start->x, m_start->y) : "the middle of the screen", 61.5f, m_start ? kGood : kText, 95, 5.8f), .5f);
+        align(text(m_end ? fmt::format("x {:.0f}", m_end->x) : "not set", 162.5f, m_end ? kGood : kText, 95, 5.8f), .5f);
         m_y -= 20;
         button(m_search ? "Stop" : "Find a way", kLeft, kInner, [this] { m_search ? m_search.reset() : go(); }, true);
         m_y -= 12;
-        card(kLeft, m_y, kInner, 28, kPanel);
+        card(kLeft, m_y, kInner, 28);
         m_y -= 14;
         m_status = align(text(m_search ? "Looking for a way" : s_said.empty() ? "Tells the lowest TPS that gets through, up to\n1,000,000. Triggers do not run here." : s_said, kWidth / 2, s_said.empty() || m_search ? kText : kYellow), .5f);
-        m_status->setAlignment(kCCTextAlignmentCenter);
+        m_status->setAlignment(Label::Alignment::Center);
         m_y -= 25;
         button("Whole level with Genie", kLeft, kInner, [this] {
             auto genie = Loader::get()->getLoadedMod("genie.bot");
@@ -462,7 +433,7 @@ private:
             say("Could not save the level, open the pause menu and play it there");
         }, false, fitted(CCSprite::createWithSpriteFrameName("gj_robotBtn_on_001.png"), 13));
         m_y -= 14.5f;
-        align(text("Saves and plays it, its path is in the editor after", kWidth / 2, kText, kInner, .48f), .5f);
+        align(text("Saves and plays it, its path is in the editor after", kWidth / 2, kText, kInner, 5.6f), .5f);
     }
     void go() {
         if (!m_start || !m_end || m_end->x < m_start->x + 30) return say("Set a start and an end to the right of it");

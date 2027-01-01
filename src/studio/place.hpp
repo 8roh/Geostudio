@@ -6,7 +6,7 @@
 namespace studio {
 struct PlaceOptions {
     Quality quality;
-    int zLayer = 5; // B1
+    int zLayer = 5; // T1
     bool group = true, highDetail = false;
 };
 struct Placed {

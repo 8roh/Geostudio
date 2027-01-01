@@ -135,8 +135,31 @@ def pixels(p):
 def studio(p): # the button in the editor: a pen over a triangle
     p.line([(4, 27), (14, 7), (21, 20)], 2.6); p.line([(4, 27), (15, 27)], 2.6); q = Pen(); q.poly([(16, 4), (21, 12), (21, 27), (11, 27), (11, 12)]); q.box(11, 23, 21, 24.6, .1, N); q.dot(16, 11, 1.4, N); q.turn(-40)
     small = q.i.resize((24 * S, 24 * S), Image.LANCZOS); p.i.alpha_composite(small, (10 * S, 8 * S))
+@icon
+def help(p): p.line(arc(16, 11, 6.5, 190, 400), 3.2); p.line([(20.9, 15.2), (16, 19), (16, 21.5)], 3.2); p.dot(16, 27.4, 2.1)
+@icon
+def minus(p): p.line([(7, 16), (25, 16)], 3.4)
+@icon
+def fit(p):
+    for x, y in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        q = lambda a, b: (32 - a if x else a, 32 - b if y else b)
+        p.line([q(4.5, 12), q(4.5, 4.5), q(12, 4.5)], 2.8)
+@icon
+def swap(p): p.line([(6, 11), (25, 11)], 2.8); p.line([(7, 21), (26, 21)], 2.8); p.line([(19.5, 5.5), (26, 11), (19.5, 16)], 2.8); p.line([(12.5, 16), (6, 21), (12.5, 26.5)], 2.8)
+@icon
+def objects(p): p.frame(3.5, 3.5, 17, 17, 2, 2.6); p.box(19.5, 15, 28.5, 24, 2); p.box(8, 20, 16, 28, 2, H)
+# parts of the cards, stretched in the middle
+def shape(name, size, f):
+    from PIL import ImageChops, ImageFilter
+    a = f(Image.new('L', (size * 8, size * 8)), ImageFilter, ImageChops)
+    a = a.resize((size, size), Image.LANCZOS)
+    Image.merge('RGBA', (Image.new('L', a.size, 255),) * 3 + (a,)).save(os.path.join(OUT, f'st-{name}.png'), optimize=True)
+def full(i, *_): ImageDraw.Draw(i).rounded_rectangle([0, 0, i.width - 1, i.height - 1], 24 * 8, 255); return i
+def corners(i, _, chops): return chops.invert(full(i))
+def shadow(i, blur, _): ImageDraw.Draw(i).rounded_rectangle([40 * 8, 40 * 8, i.width - 40 * 8, i.height - 40 * 8], 12 * 8, 255); return i.filter(blur.GaussianBlur(15 * 8))
 if __name__ == '__main__':
     made = []
+    shape('round', 64, full), shape('corners', 64, corners), shape('shadow', 128, shadow)
     for name, f in icons.items():
         p = Pen(); f(p); i = p.i.resize((96, 96), Image.LANCZOS)
         r, g, b, a = i.split(); i = Image.merge('RGBA', (Image.new('L', a.size, 255),) * 3 + (a,)) # no dark edges

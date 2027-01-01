@@ -5,7 +5,7 @@
     },
     "id": "8ro.geostudio",
     "name": "Geostudio",
-    "version": "v1.0.0-alpha.1",
+    "version": "v1.0.0-alpha.2",
     "developers": [
         "8ro"
     ],
@@ -61,7 +61,8 @@
         ],
         "files": [
             "resources/tinker/*.gif",
-            "resources/tinker/objects.csv"
+            "resources/tinker/objects.csv",
+            "resources/geostudio/font/*"
         ]
     },
     "tags": [
