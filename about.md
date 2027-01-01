@@ -11,6 +11,13 @@ The editor with a <cp>drawing studio</c> in it. Press <cy>Ctrl+Shift+P</c> in th
  * Turns pictures into smooth <cj>shapes</c> that stay sharp at any size
  * Uses one color channel per opacity, not hundreds
 
+## <cp>The editor</c>
+
+ * <cj>Clean look</c> with groups, names and clear icons
+ * <cj>Themes</c> and a settings page with everything in one place: <cy>Ctrl+,</c>
+ * <cj>Copy and paste</c> at the mouse, a <cj>stamp</c>, and <cj>structures</c> you can save and repeat: <cy>Ctrl+Shift+V</c>
+ * <cj>Search</c> for anything: <cy>Ctrl+K</c>
+
 ## <cp>Also in it</c>
 
  * <cg>Gap Tools</c>: what TPS a gap needs, and the tightest one that is possible

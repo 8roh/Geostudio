@@ -5,7 +5,7 @@
     },
     "id": "8ro.geostudio",
     "name": "Geostudio",
-    "version": "v1.0.0-alpha.2",
+    "version": "v1.0.0-alpha.3",
     "developers": [
         "8ro"
     ],
@@ -75,6 +75,128 @@
         "customization"
     ],
     "settings": {
+        "look-section": {
+            "type": "title",
+            "name": "Editor Look"
+        },
+        "look-base": {
+            "type": "string",
+            "name": "Theme",
+            "description": "The colors of Geostudio's windows and of the <cp>Clean Editor</c>",
+            "default": "Plum",
+            "one-of": [
+                "Plum",
+                "Midnight",
+                "Forest",
+                "Graphite",
+                "Black",
+                "Light"
+            ]
+        },
+        "look-accent": {
+            "type": "rgb",
+            "name": "Color",
+            "description": "The color of everything that is chosen",
+            "default": "#ec4e98"
+        },
+        "look-clean": {
+            "type": "bool",
+            "name": "Clean Editor",
+            "description": "Flat buttons in your theme that are sorted into groups. Off brings the buttons of the game back.",
+            "default": true
+        },
+        "look-names": {
+            "type": "bool",
+            "name": "Names Below the Buttons",
+            "description": "Turn it off for only icons. Hold the mouse over one to see its name.",
+            "default": true,
+            "enable-if": "look-clean"
+        },
+        "look-glass": {
+            "type": "float",
+            "name": "How Solid It Is",
+            "description": "Less lets the level shine through the bars of the editor.",
+            "default": 0.94,
+            "min": 0.4,
+            "max": 1.0,
+            "enable-if": "look-clean"
+        },
+        "look-moves": {
+            "type": "bool",
+            "name": "Movement",
+            "description": "Windows that pop up and parts that slide in.",
+            "default": true
+        },
+        "keybind-settings": {
+            "type": "keybind",
+            "name": "Open the Settings",
+            "description": "Opens the settings of Geostudio",
+            "category": "editor",
+            "default": [
+                "Ctrl+OEMComma"
+            ]
+        },
+        "keybind-search": {
+            "type": "keybind",
+            "name": "Search Everything",
+            "description": "Finds every button, key, setting and saved structure by its name",
+            "category": "editor",
+            "default": [
+                "Ctrl+K"
+            ]
+        },
+        "structures-section": {
+            "type": "title",
+            "name": "Structures"
+        },
+        "paste-at-mouse": {
+            "type": "bool",
+            "name": "Paste at the Mouse",
+            "description": "Ctrl+V puts it where the mouse is, and it stays on the grid. Otherwise it goes to the middle of the screen.",
+            "default": true
+        },
+        "structures-colors": {
+            "type": "bool",
+            "name": "Keep Colors in Saved Structures",
+            "description": "Saved structures bring the colors of their channels with them. That changes these channels in the level they are placed in.",
+            "default": false
+        },
+        "keybind-structures": {
+            "type": "keybind",
+            "name": "Open the Structures",
+            "description": "Opens or closes your saved structures",
+            "category": "editor",
+            "default": [
+                "Ctrl+Shift+V"
+            ]
+        },
+        "keybind-save-structure": {
+            "type": "keybind",
+            "name": "Save as a Structure",
+            "description": "Saves what is selected, to use it in every level",
+            "category": "editor",
+            "default": [
+                "Ctrl+Shift+C"
+            ]
+        },
+        "keybind-stamp": {
+            "type": "keybind",
+            "name": "Stamp",
+            "description": "Shows what you copied at the mouse. Every click places it.",
+            "category": "editor",
+            "default": [
+                "Ctrl+B"
+            ]
+        },
+        "keybind-cut": {
+            "type": "keybind",
+            "name": "Cut",
+            "description": "Copies what is selected and deletes it",
+            "category": "editor",
+            "default": [
+                "Ctrl+X"
+            ]
+        },
         "studio-section": {
             "type": "title",
             "name": "Studio"
@@ -1548,10 +1670,7 @@
         "ObjectAlignment-align-modifier": {
             "name": "Object Align Modifier",
             "type": "keybind",
-            "default": [
-                "X",
-                "Ctrl+X"
-            ],
+            "default": "X",
             "category": "editor"
         },
         "ObjectSearch-title": {

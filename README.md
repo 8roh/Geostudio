@@ -38,6 +38,24 @@ Press **Ctrl+Shift+P** in the editor, or the pink button in its upper left corne
 | Ctrl while moving | Do not snap |
 | F1 | All keys |
 
+## The clean editor
+
+![The clean editor](docs/editor.png)
+
+The buttons of the editor are in groups, with names, clear icons and the colors of your theme. They stay where you know them from. Turn off *Clean editor* in the settings to get the look of the game back, without a restart.
+
+- **Settings** (Ctrl+,): everything in one place, with a search. Six themes (Plum, Midnight, Forest, Graphite, Black and Light) with any color you like
+- **Search** (Ctrl+K): type what you want to do. Finds buttons, tools, settings and your structures
+
+## Structures
+
+- **Ctrl+C, Ctrl+V**: copies, and pastes at the mouse. **Ctrl+X** cuts
+- **Stamp** (Ctrl+B): what you copied follows the mouse, and every click places it. Q and E turn it, F and G flip it, Shift places it between the blocks
+- **Structures** (Ctrl+Shift+V): save parts of your level with a picture of them, and use them in all of your levels. They are text files in the save folder of the mod, so they can be given to others
+- **Repeat**: many copies at once, each one further, turned or bigger. Good for stairs, circles and spirals
+
+All keys can be changed in the settings.
+
 ## Also in it
 
 - **Gap Tools** from 8ro's Editor Utils: measures the gap between objects, says from which TPS on it is possible, and builds the tightest one
@@ -65,6 +83,7 @@ The parts that don't need the game have their own tests:
 ```
 clang++ -std=c++23 -O2 tests/core.cpp -o core && ./core
 clang++ -std=c++23 -O2 tests/gaps.cpp -o gaps && ./gaps
+clang++ -std=c++23 -O2 tests/structures.cpp -o structures && ./structures
 ```
 
 `-DGEOSTUDIO_SELFTEST=ON` builds a version that tests itself in the game (`--geode:8ro.geostudio.test=studio`).

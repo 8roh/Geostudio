@@ -13,7 +13,7 @@ endif()
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE src src/tinker/include)
 if (GEOSTUDIO_SELFTEST) # only where it is used, so that switching does not compile everything again
-    set_source_files_properties(src/gaps/gaps.cpp src/studio/window.cpp PROPERTIES COMPILE_DEFINITIONS GEOSTUDIO_SELFTEST)
+    set_source_files_properties(src/gaps/gaps.cpp src/studio/window.cpp src/structures/structures.cpp src/pages/settings.cpp src/pages/search.cpp src/editor/clean.cpp src/look/theme.cpp tests/ingame.cpp PROPERTIES COMPILE_DEFINITIONS GEOSTUDIO_SELFTEST)
 endif()
 
 if (NOT DEFINED ENV{GEODE_SDK})

@@ -1,3 +1,15 @@
+# v1.0.0-alpha.3
+
+ * New: a <cp>settings page</c> with everything in one place. <cy>Ctrl+,</c> or the palette button
+ * New: <cp>themes</c>. Plum, Midnight, Forest, Graphite, Black and Light, each with any color you like
+ * New: the <cp>clean editor</c>. The buttons are in groups with names, clear icons and your theme. Can be turned off for the look of the game
+ * New: <cg>copy and paste</c> at the mouse with <cy>Ctrl+C</c> and <cy>Ctrl+V</c>, and cut with <cy>Ctrl+X</c>
+ * New: the <cg>stamp</c>, <cy>Ctrl+B</c>. What you copied follows the mouse, and every click places it
+ * New: <cg>Structures</c>, <cy>Ctrl+Shift+V</c>. Save parts of your level with a picture and use them in every level
+ * New: <cg>Repeat</c>. Places many copies, each one further, turned or bigger
+ * New: <cp>search everything</c> with <cy>Ctrl+K</c>: buttons, tools, settings and structures
+ * Fixed: the keys to rotate by 45 degrees and to snap the rotation did nothing on 2.2091
+
 # v1.0.0-alpha.2
 
  * The <cp>Studio</c> has a new look: its own font, round cards, soft shadows and movement

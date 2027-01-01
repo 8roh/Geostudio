@@ -3,7 +3,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/TextInput.hpp>
-#include <studio/look.hpp>
+#include <look/panel.hpp>
 #include <thread>
 
 using namespace geode::prelude;
@@ -11,7 +11,6 @@ using namespace geode::prelude;
 namespace eut {
 
 using namespace look;
-static constexpr ccColor3B kBad{255, 143, 190}, kYellow{255, 208, 80};
 
 static void say(std::string const& text, bool good = false) { Notification::create(text, good ? NotificationIcon::Success : NotificationIcon::Info)->show(); }
 static std::string number(double v, int places = 3) {
@@ -118,7 +117,7 @@ struct Search {
     ~Search() { stop = true; if (thread.joinable()) thread.join(); }
 };
 
-class Panel : public CCLayer {
+class Tools : public look::Panel {
     static constexpr float kWidth = 224, kHeight = 191, kLeft = 8, kInner = kWidth - 2 * kLeft; // undo stays free above it
     static inline Setup s_setup = [] { Setup s; auto m = Mod::get(); s.mode = std::clamp(m->getSavedValue<int>("gaps-mode", sim::Wave), 0, 7), s.speed = std::clamp(m->getSavedValue<int>("gaps-speed", 1), 0, 4), s.mini = m->getSavedValue<bool>("gaps-mini"), s.tps = std::clamp(m->getSavedValue<double>("gaps-tps", 240), kLeastTps, kMaxTps); return s; }();
     static inline int s_tab = 0, s_columns = 4;
@@ -128,20 +127,17 @@ class Panel : public CCLayer {
     static inline CCPoint s_at{70, 187};
 
     EditorUI* m_ui = nullptr;
-    CCNode* m_body = nullptr;
-    CCMenu* m_menu = nullptr;
-    CCDrawNode* m_draw = nullptr;
+    Ref<CCDrawNode> m_draw;
     Label *m_answer = nullptr, *m_detail = nullptr, *m_status = nullptr;
-    float m_y = 0;
-    bool m_dirty = true, m_redraw = true, m_closing = false;
-    std::optional<CCPoint> m_start, m_end, m_dragged;
+    bool m_redraw = true;
+    std::optional<CCPoint> m_start, m_end;
     std::optional<Gap> m_gap; // the last one that was made or measured
     std::unique_ptr<Search> m_search;
     std::vector<std::array<float, 3>> m_path;
 
 public:
-    static Panel* create(EditorUI* ui) {
-        auto p = new Panel();
+    static Tools* create(EditorUI* ui) {
+        auto p = new Tools();
         p->m_ui = ui;
         p->init();
         p->autorelease();
@@ -151,58 +147,28 @@ public:
     static std::string said() { return s_said; }
     static void set(Setup const& s, double gap) { s_setup = s, s_gap = gap; }
 #endif
-    void shut() {
-        m_draw->removeFromParent();
-        removeFromParent();
-    }
 
 private:
     bool init() override {
-        if (!CCLayer::init()) return false;
-        setID("gap-tools"_spr);
-        setContentSize({kWidth, kHeight});
-        setPosition(s_at);
-        ignoreAnchorPointForPosition(false);
-        setAnchorPoint({0, .5f});
-        addChildAtPosition(shadow({kWidth, kHeight}), Anchor::Center, {0, -2}, false);
-        addChildAtPosition(rounded({kWidth + 1, kHeight + 1}, kLine, 6.5f), Anchor::Center, {0, 0}, false);
-        addChildAtPosition(rounded({kWidth, kHeight}, look::kCard, 6), Anchor::Center, {0, 0}, false);
+        if (!setup("gap-tools"_spr, {kWidth, kHeight}, s_at, {0, .5f}, false)) return false;
         m_draw = CCDrawNode::create();
         m_draw->m_bUseArea = false;
         m_draw->setID("drawing"_spr);
-        m_ui->m_editorLayer->m_objectLayer->addChild(m_draw, 10001);
-        setTouchEnabled(true);
-        scheduleUpdate();
         return true;
     }
     void onExit() override {
         auto m = Mod::get();
         m->setSavedValue("gaps-mode", s_setup.mode), m->setSavedValue("gaps-speed", s_setup.speed), m->setSavedValue("gaps-mini", s_setup.mini), m->setSavedValue("gaps-tps", s_setup.tps), m->setSavedValue("gaps-gap", s_gap);
         m_search.reset();
-        CCLayer::onExit();
+        m_draw->removeFromParent();
+        look::Panel::onExit();
     }
-    // nothing behind the panel gets the click, and it can be dragged by its title
-    void registerWithTouchDispatcher() override { CCTouchDispatcher::get()->addTargetedDelegate(this, -600, true); }
-    bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        if (!isVisible()) return false;
-        auto const at = convertToNodeSpace(touch->getLocation());
-        if (!CCRect{0, 0, kWidth, kHeight}.containsPoint(at)) return false;
-        m_dragged.reset();
-        if (at.y > kHeight - 24) m_dragged = getPosition() - touch->getLocation();
-        return true;
-    }
-    void ccTouchMoved(CCTouch* touch, CCEvent*) override {
-        if (!m_dragged) return;
-        auto const win = CCDirector::get()->getWinSize();
-        auto const to = *m_dragged + touch->getLocation();
-        s_at = CCPoint{std::clamp(to.x, 0.f, win.width - kWidth), std::clamp(to.y, kHeight / 2, win.height - kHeight / 2)};
-        setPosition(s_at);
-    }
+    void moved(CCPoint to) override { s_at = to; }
 
-    void update(float) override {
-        if (m_closing) return shut();
+    void tick(float) override {
         auto editor = m_ui->m_editorLayer;
         setVisible(editor->m_playbackMode == PlaybackMode::Not);
+        if (!m_draw->getParent()) editor->m_objectLayer->addChild(m_draw, 10001);
         m_draw->setVisible(isVisible());
         if (m_search && m_search->done) {
             auto const& f = m_search->found;
@@ -212,7 +178,6 @@ private:
             m_search.reset();
             m_dirty = true;
         }
-        if (std::exchange(m_dirty, false)) build(); // not from inside of its own buttons
         if (m_status && m_search) m_status->setText(fmt::format("Looking for a way, {:.0f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - m_search->began).count()));
         if (std::exchange(m_redraw, false)) mark();
     }
@@ -223,75 +188,23 @@ private:
         node->setScale(size / std::max(node->getContentWidth(), node->getContentHeight()));
         return node;
     }
-    // everything in the panel stands on one of these
-    void card(float x, float top, float width, float height, ccColor3B color = kDark) {
-        auto b = rounded({width, height}, color, 4);
-        b->setPosition({x + width / 2, top - height / 2});
-        m_body->addChild(b);
-    }
-    static void fit(Label* l, float width, float size) { l->setScale(std::min(size / 10, width / std::max(l->getContentWidth(), 1.f))); }
-    Label* text(std::string const& s, float x, ccColor3B color = kText, float width = kInner - 12, float size = 6.4f, bool bold = false) {
-        auto l = look::text(s, size, color, bold, width);
-        l->setAnchorPoint({0, .5f});
-        l->setPosition({x, m_y});
-        m_body->addChild(l);
-        return l;
-    }
-    static Label* align(Label* l, float anchor) { return l->setAnchorPoint({anchor, .5f}), l; }
+    Label* text(std::string const& s, float x, ccColor3B color = kText, float width = kInner - 12, float size = 6.4f, bool bold = false) { return look::Panel::text(s, x, color, width, size, bold); }
     CCMenuItem* button(std::string const& name, float x, float width, std::function<void()> f, bool strong = false, CCNode* picture = nullptr, float height = 16, bool flat = false) {
-        auto node = CCNode::create();
-        node->setContentSize({width, height});
-        if (!flat || strong) node->addChildAtPosition(rounded({width, height}, strong ? kAccent : kButton, 3.5f), Anchor::Center, {0, 0}, false);
-        if (picture && name.starts_with('#')) node->addChildAtPosition(picture, Anchor::Center, {0, 0}, false); // just that
-        else {
-            auto l = look::text(name, 6.6f, strong ? kWhite : flat ? kFaint : kText, strong, width - (picture ? 22 : 8));
-            node->addChildAtPosition(l, Anchor::Center, {picture ? 8.f : 0.f, 0}, false);
-            if (picture) node->addChildAtPosition(picture, Anchor::Center, {-l->getScaledContentWidth() / 2 - 2, 0}, false);
-        }
-        auto item = CCMenuItemExt::createSpriteExtra(node, [this, f](auto) { f(); m_dirty = m_redraw = true; });
-        item->m_scaleMultiplier = 1.06f;
-        item->setPosition({x + width / 2, m_y});
-        item->setID(name.starts_with('#') ? name.substr(1) : name);
-        m_menu->addChild(item);
-        return item;
+        return look::Panel::button(name, x, width, [this, f] { f(); m_redraw = true; }, strong, picture, height, flat);
     }
     void input(double value, float x, float width, std::function<void(double)> f) {
-        card(x, m_y + 8, width, 16, kField);
-        auto in = TextInput::create(CCSize{width, 16}, "0", "studio.fnt"_spr);
-        in->hideBG(), in->setFontScale(.66f), in->setPlaceholderScale(.66f);
+        auto in = field(number(value, 5), "0", x, width, [this, f](std::string const& s) { if (auto v = numFromString<double>(s)) f(*v), answer(), m_redraw = true; }, false);
         in->setCommonFilter(CommonFilter::Float);
-        in->setString(number(value, 5));
-        in->setPosition({x + width / 2, m_y});
-        in->setCallback([this, f](std::string const& s) { if (auto v = numFromString<double>(s)) f(*v), answer(), m_redraw = true; });
-        m_body->addChild(in);
     }
 
     // == what is in it
 
-    void build() {
-        if (m_body) m_body->removeFromParent();
+    void build() override {
         m_answer = m_detail = m_status = nullptr;
-        m_body = CCNode::create();
-        addChild(m_body, 1);
-        m_menu = CCMenu::create();
-        m_menu->setPosition({0, 0});
-        m_body->addChild(m_menu, 1);
-
-        m_y = kHeight - 13;
-        auto logo = fitted(CCSprite::create("gaps.png"_spr), 15);
-        logo->setAnchorPoint({.5f, .5f}), logo->setPosition({17, m_y});
-        m_body->addChild(logo);
-        text("Gap Tools", 29, kWhite, 150, 8.6f, true);
-        auto cross = CCNode::create();
-        cross->setContentSize({16, 16}), cross->addChildAtPosition(look::icon("close", 11), Anchor::Center, {0, 0}, false);
-        auto x = CCMenuItemExt::createSpriteExtra(cross, [this](auto) { m_closing = true; });
-        x->setPosition({kWidth - 15, m_y});
-        x->setID("X");
-        m_menu->addChild(x);
+        title("Gap Tools", fitted(CCSprite::create("gaps.png"_spr), 15));
 
         m_y -= 22;
-        card(kLeft, m_y + 10, kInner, 20); // the tabs
-        for (int i = 0; i < 3; i++) button(std::array{"Limits", "Gaps", "Pathfinder"}[i], kLeft + 2 + (kInner - 4) / 3 * i, (kInner - 4) / 3, [i] { s_tab = i; }, i == s_tab, nullptr, 16, true);
+        choices({"Limits", "Gaps", "Pathfinder"}, s_tab, kLeft, kInner, [](int i) { s_tab = i; });
         m_y -= 22;
         static constexpr char const* icons[] = {"icon", "ship", "ball", "bird", "dart", "robot", "spider", "swing"};
         button(kModes[s_setup.mode], kLeft, 66, [] { s_setup.mode = (s_setup.mode + 1) % 8; }, false, fitted(CCSprite::createWithSpriteFrameName(fmt::format("gj_{}Btn_on_001.png", icons[s_setup.mode]).c_str()), 13));
@@ -303,7 +216,6 @@ private:
         if (s_tab == 0) limits();
         else if (s_tab == 1) gaps();
         else finder();
-        geode::cocos::handleTouchPriorityWith(m_body, -601, true);
     }
     void limits() {
         auto const l = limitsOf(s_setup);
@@ -323,7 +235,7 @@ private:
             m_y = top - 2 - each * (i + .5f);
             if (i % 2) card(kLeft + 3, m_y + each / 2, kInner - 6, each, look::kCard);
             text(rows[i].first, kLeft + 7, kFaint, 75);
-            align(text(rows[i].second, kWidth - kLeft - 7, kWhite, 122), 1);
+            align(text(rows[i].second, kWidth - kLeft - 7, kStrong, 122), 1);
         }
         for (int kind : {Blocks, Spikes}) {
             float const x = kLeft + kind * (kInner + 4) / 2, width = (kInner - 4) / 2;
@@ -362,7 +274,7 @@ private:
         for (int kind = 0; kind < 4; kind++) button(std::string("#") + kKinds[kind], kLeft + 6 + 28 * kind, 25, [kind] { s_kind = kind; }, kind == s_kind, picture(kind), 18);
         text("Long", 131);
         button("-", 156, 16, [] { s_columns = std::max(1, s_columns - 1); });
-        align(text(fmt::format("{}", s_columns), 183, kWhite, 18), .5f);
+        align(text(fmt::format("{}", s_columns), 183, kStrong, 18), .5f);
         button("+", 194, 16, [] { s_columns = std::min(100, s_columns + 1); });
         m_y -= 15;
         card(kLeft, m_y, kInner, 29);
@@ -476,14 +388,14 @@ private:
 };
 
 #ifdef GEOSTUDIO_SELFTEST
-std::string panelSaid() { return Panel::said(); }
-void panelSet(Setup const& s, double gap) { Panel::set(s, gap); }
+std::string panelSaid() { return Tools::said(); }
+void panelSet(Setup const& s, double gap) { Tools::set(s, gap); }
 #endif
 void togglePanel() {
     auto editor = LevelEditorLayer::get();
     if (!editor || !editor->m_editorUI) return;
-    if (auto p = static_cast<Panel*>(editor->m_editorUI->getChildByID("gap-tools"_spr))) p->shut();
-    else editor->m_editorUI->addChild(Panel::create(editor->m_editorUI), 1000);
+    if (auto p = static_cast<Tools*>(editor->m_editorUI->getChildByID("gap-tools"_spr))) p->close();
+    else editor->m_editorUI->addChild(Tools::create(editor->m_editorUI), 1000);
 }
 
 struct $modify(UtilsUI, EditorUI) {

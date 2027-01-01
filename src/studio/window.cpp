@@ -1,5 +1,4 @@
 // The window of the Studio. Everything in it is a zone: a rectangle that knows what happens when it gets pressed
-#include "look.hpp"
 #include "place.hpp"
 #include "windows.hpp"
 #include <Geode/Geode.hpp>
@@ -9,6 +8,8 @@
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/Keyboard.hpp>
+#include <look/panel.hpp>
+#include <pages/pages.hpp>
 #include <utils/Path.hpp>
 
 using namespace geode::prelude;
@@ -97,6 +98,7 @@ class Window : public CCLayer {
     int m_drag = -1, m_dropAt = -1, m_rename = -1, m_clicked = -1; // layers
     float m_clickedAt = -1;
     bool m_empty = true;
+    int m_seen = look::revision;
 
     // what is happening on the canvas
     std::optional<Stroke> m_stroke;
@@ -157,7 +159,7 @@ public:
     CCPoint testCorner() { return m_corner; }
     bool testImport(std::filesystem::path const& p) { return import(p); }
     void testKey(enumKeyCodes key, bool ctrl) { pressKey(key, ctrl, false); }
-    void testMouse(std::optional<CCPoint> at) { s_mouse = at; }
+    void testMouse(std::optional<CCPoint> at) { look::testMouse = at; }
     size_t testPieces() { counted(); return m_pieces.size(); }
     CCPoint testWhere(std::string const& id) { if (std::exchange(m_build, false)) build(); for (auto& z : m_zones) if (z.id == id) return {z.at.getMidX(), z.at.getMidY()}; return {}; }
 #endif
@@ -185,8 +187,8 @@ private:
         addChild(m_over);
         m_chrome = CCNode::create();
         addChild(m_chrome, 1);
-        m_glow = look::rounded({10, 10}, kWhite, 3, 0), m_drop = look::rounded({kRight - 12, 2}, kAccent, 1);
-        m_chipBack = look::rounded({10, 12}, kDark, 4, 235), m_chip = look::text("", 6, kWhite, true);
+        m_glow = look::rounded({10, 10}, kStrong, 3, 0), m_drop = look::rounded({kRight - 12, 2}, kAccent, 1);
+        m_chipBack = look::rounded({10, 12}, kDark, 4, 235), m_chip = look::text("", 6, kStrong, true);
         for (auto n : std::initializer_list<CCNode*>{m_glow, m_drop, m_chipBack, m_chip}) addChild(n, 2);
 
         std::optional<Document> last;
@@ -617,6 +619,7 @@ private:
 
     void listen() {
         addEventListener(KeyboardInputEvent(), [this](KeyboardInputData& d) {
+            if (!look::Panel::all.empty() && look::Panel::all.back()->alone()) return ListenerResult::Propagate;
             bool const down = d.action != KeyboardInputData::Action::Release;
             if (d.key == KEY_Space) m_space = down;
             if (d.key == KEY_LeftShift || d.key == KEY_RightShift || d.key == KEY_Shift) m_shift = down;
@@ -643,17 +646,6 @@ private:
             else zoomBy(y > 0 ? 1 / 1.12f : 1.12f, at);
             return ListenerResult::Stop;
         }, -1000);
-    }
-#ifdef GEOSTUDIO_SELFTEST
-    static inline std::optional<CCPoint> s_mouse;
-#endif
-    static CCPoint mouse() {
-#ifdef GEOSTUDIO_SELFTEST
-        if (s_mouse) return *s_mouse;
-#endif
-        auto gl = CCEGLView::get();
-        auto const m = gl->getMousePosition() / gl->getFrameSize();
-        return CCPoint{m.x, 1 - m.y} * screen();
     }
     bool over(CCPoint at) const { return std::any_of(m_zones.begin(), m_zones.end(), [&](auto& z) { return z.at.containsPoint(at); }); }
     void setTool(Tool t) { if (!m_path.empty()) finishPath(false); s_o.tool = t, m_build = true; }
@@ -946,13 +938,13 @@ private:
     void zone(CCRect at, std::string id, std::string tip, std::function<void(CCPoint)> down = {}, std::function<void(CCPoint)> drag = {}, std::function<void()> up = {}) { m_zones.push_back({at, std::move(id), std::move(tip), std::move(down), std::move(drag), std::move(up)}); }
     void button(CCRect at, char const* picture, std::string id, std::string tip, std::function<void()> f, bool on = false, bool can = true) {
         if (on) rounded(at, kAccent);
-        icon(picture, middle(at), std::min(at.size.width, at.size.height) * .64f, on ? kWhite : can ? kText : kOff);
+        icon(picture, middle(at), std::min(at.size.width, at.size.height) * .64f, on ? kOn : can ? kText : kOff);
         zone(at, std::move(id), std::move(tip), [this, f](CCPoint) { f(), m_build = true; });
     }
     void textButton(CCRect at, std::string const& s, std::string tip, std::function<void()> f, bool on = false, char const* picture = nullptr) {
         rounded(at, on ? kAccent : kButton);
-        auto l = text(s, middle(at) + CCPoint{picture ? 6.f : 0.f, 0}, on ? kWhite : kText, .5f, at.size.width - (picture ? 18 : 6), 6.2f, on);
-        if (picture) icon(picture, {l->getPositionX() - l->getScaledContentWidth() / 2 - 7, at.getMidY()}, 8, on ? kWhite : kText);
+        auto l = text(s, middle(at) + CCPoint{picture ? 6.f : 0.f, 0}, on ? kOn : kText, .5f, at.size.width - (picture ? 18 : 6), 6.2f, on);
+        if (picture) icon(picture, {l->getPositionX() - l->getScaledContentWidth() / 2 - 7, at.getMidY()}, 8, on ? kOn : kText);
         zone(at, s, std::move(tip), [this, f](CCPoint) { f(), m_build = true; });
     }
     // a bar that fills up with its name and value in it. `value` and what `set` gets go from 0 to 1
@@ -960,9 +952,9 @@ private:
         float const w = at.size.width, full = w * std::clamp(value, 0.f, 1.f);
         rounded(at, kDark);
         if (full > 3) rounded({at.origin.x, at.origin.y, full, at.size.height}, kSoft, 3, 125);
-        if (full > 3) rounded({at.origin.x + std::min(full, w - 1) - 2, at.origin.y + 2.5f, 1.4f, at.size.height - 5}, kWhite, .7f, 210);
+        if (full > 3) rounded({at.origin.x + std::min(full, w - 1) - 2, at.origin.y + 2.5f, 1.4f, at.size.height - 5}, kStrong, .7f, 210);
         text(id, at.origin + CCPoint{5, at.size.height / 2}, kText, 0, w * .6f, 5.9f);
-        text(shown, at.origin + CCPoint{w - 6, at.size.height / 2}, kWhite, 1, w * .4f, 5.9f, true);
+        text(shown, at.origin + CCPoint{w - 6, at.size.height / 2}, kStrong, 1, w * .4f, 5.9f, true);
         auto move = [this, w, set](CCPoint p) { set(std::clamp(p.x / w, 0.f, 1.f)), m_build = true; };
         zone(at, id, std::move(tip), move, move, std::move(done));
     }
@@ -971,6 +963,7 @@ private:
         auto in = TextInput::create(at.size, hint, "studio.fnt"_spr);
         in->hideBG(), in->setFontScale(.62f), in->setPlaceholderScale(.62f);
         in->setPadding({5, 0}), in->setAlignment(Label::Alignment::Left);
+        in->setTextColor({kStrong.r, kStrong.g, kStrong.b, 255}), in->setPlaceholderColor({kFaint.r, kFaint.g, kFaint.b, 255}), in->setCaretColor({kAccent.r, kAccent.g, kAccent.b, 255});
         in->setCommonFilter(CommonFilter::Any);
         in->setMaxCharCount(most);
         in->setString(value);
@@ -1001,7 +994,7 @@ private:
     }
     // everything comes in from its side, and a panel pops up
     void slide() {
-        auto ease = [](float t) { t = 1 - std::clamp(t, 0.f, 1.f); return 1 - t * t * t; };
+        auto ease = [](float t) { if (!look::moves) return 1.f; t = 1 - std::clamp(t, 0.f, 1.f); return 1 - t * t * t; };
         float const off = 1 - ease((m_time - m_opened) / .35f);
         m_sides[Up]->setPositionY(60 * off), m_sides[Left]->setPositionX(-60 * off), m_sides[Right]->setPositionX(140 * off), m_sides[Low]->setPositionY(-40 * off);
         float const size = .9f + .1f * ease((m_time - m_popped) / .16f);
@@ -1015,7 +1008,7 @@ private:
         float const y = all.getMaxY() - 11.5f;
         box({all.origin.x + 6, y - 11, all.size.width - 12, .5f}, kLine);
         icon("studio", {kGap + 13, y}, 15, kAccent);
-        float x = kGap + 24 + text("Studio", {kGap + 24, y}, kWhite, 0, 60, 8.2f, true)->getScaledContentWidth() + 6;
+        float x = kGap + 24 + text("Studio", {kGap + 24, y}, kStrong, 0, 60, 8.2f, true)->getScaledContentWidth() + 6;
         auto add = [&](char const* picture, std::string id, std::string tip, std::function<void()> f, bool can = true) { button({x, y - 8.5f, 17, 17}, picture, std::move(id), std::move(tip), std::move(f), false, can), x += 18; };
         auto gap = [&] { box({x + 2.5f, y - 5, .5f, 10}, kLine), x += 6; };
         gap();
@@ -1043,11 +1036,12 @@ private:
         float right = all.getMaxX() - 21;
         button({right, y - 8.5f, 17, 17}, "close", "Close", "Back to the editor (Esc)\nYour drawing stays", [this] { leave(); });
         button({right -= 18, y - 8.5f, 17, 17}, "help", "Help", "Keys and tips (F1)", [this] { openPanel(Panel::Help); });
+        button({right -= 18, y - 8.5f, 17, 17}, "gear", "Settings", "Settings of Geostudio (Ctrl+,)\nThemes, and everything else", [] { pages::settings("Studio"); });
         float const w = std::min(80.f, right - 5 - x);
         CCRect const place{right - 5 - w, y - 7.5f, w, 15};
         gradient2(place, {kAccent.r, kAccent.g, kAccent.b, 255}, {kSoft.r, kSoft.g, kSoft.b, 255}, {1, 0}), corners(place, kCard, 4);
-        icon("place", {place.getMinX() + 10, y}, 9, kWhite);
-        text("Place in level", {place.getMinX() + 18, y}, kWhite, 0, w - 22, 6.6f, true);
+        icon("place", {place.getMinX() + 10, y}, 9, kOn);
+        text("Place in level", {place.getMinX() + 18, y}, kOn, 0, w - 22, 6.6f, true);
         zone(place, "Place in level", "Place in level (Ctrl+Enter)\nTurns the drawing into objects", [this](CCPoint) { openPanel(Panel::Place); });
     }
     void buildOptions() {
@@ -1124,14 +1118,14 @@ private:
             auto const t = order[i];
             auto const& info = kTools[static_cast<int>(t)];
             CCRect const r{at(i).x, at(i).y, side, side};
-            icon(info.icon, middle(r), 11.5f, t == s_o.tool ? kWhite : kText);
+            icon(info.icon, middle(r), 11.5f, t == s_o.tool ? kOn : kText);
             zone(r, info.name, fmt::format("{} ({})\n{}", info.name, static_cast<char>(info.key), info.help), [this, t](CCPoint) { setTool(t); });
         }
         float const y = at(13).y - 26;
         box({kGap + 7, y + 22, kLeft - 14, .5f}, kLine);
         for (int i : {1, 0}) { // the two colors
             CCRect const c = i ? CCRect{kGap + 18, y - 8, 17, 17} : CCRect{kGap + 7, y, 17, 17};
-            rounded({c.origin.x - 1.3f, c.origin.y - 1.3f, 19.6f, 19.6f}, i == s_o.picked ? kWhite : kCard, 4.5f), rounded(c, rgb(color(i)), 3.5f);
+            rounded({c.origin.x - 1.3f, c.origin.y - 1.3f, 19.6f, 19.6f}, i == s_o.picked ? kStrong : kCard, 4.5f), rounded(c, rgb(color(i)), 3.5f);
             zone(c, i ? "Second color" : "First color", i ? "Second color\nOutlines and the end of gradients" : "First color\nBrushes and filling", [this, i](CCPoint) { s_o.picked = i, m_build = true; });
         }
         button({kGap + 28, y + 9.5f, 9, 9}, "swap", "Swap", "Swap the two colors (X)", [] { std::swap(s_o.color[0], s_o.color[1]), std::swap(s_o.alpha[0], s_o.alpha[1]); });
@@ -1234,7 +1228,7 @@ private:
             auto& layer = m_doc.layers[i];
             CCRect const at{x - 3, y - (k + 1) * row + .5f, w + 6, row - 1};
             bool const on = i == m_doc.active;
-            if (on) rounded({at.origin.x - .5f, at.origin.y - .5f, at.size.width + 1, at.size.height + 1}, kAccent, 4), rounded(at, {84, 41, 72}, 3.5f);
+            if (on) rounded({at.origin.x - .5f, at.origin.y - .5f, at.size.width + 1, at.size.height + 1}, kAccent, 4), rounded(at, look::mix(look::kCard, look::kAccent, .27f), 3.5f);
             auto drag = [this, i, fits, top = y, from = at.origin.y](CCPoint p) { // the line shows where it goes
                 if (m_rename >= 0) return;
                 float const now = (top - from - p.y) / row;
@@ -1252,7 +1246,7 @@ private:
             auto pic = CCSprite::createWithTexture(thumb(i));
             pic->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
             pic->setScale(21 / pic->getContentWidth()), put(pic, {x + 23, at.getMidY()});
-            corners({x + 12.5f, at.getMidY() - 7, 21, 14}, on ? ccColor3B{84, 41, 72} : kCard, 2);
+            corners({x + 12.5f, at.getMidY() - 7, 21, 14}, on ? look::mix(look::kCard, look::kAccent, .27f) : kCard, 2);
             if (i == m_rename) {
                 input({x + 36, at.origin.y + 2.5f, w - 37, 12}, layer.name, "Name", [this, i](std::string const& s) { m_doc.layers[i].name = m_history[m_now].layers[i].name = s; }, 24)->focus();
                 continue;
@@ -1335,7 +1329,7 @@ private:
         card(at);
         float const x = at.origin.x + 10, inner = w - 20;
         float y = at.getMaxY() - 14;
-        text(is.title, {x, y}, kWhite, 0, inner, 8.4f, true);
+        text(is.title, {x, y}, kStrong, 0, inner, 8.4f, true);
         y -= 9;
         if (list) {
             auto const& all = fonts();
@@ -1346,7 +1340,7 @@ private:
                 int const i = k + static_cast<int>(m_fontScroll);
                 CCRect const r{at.origin.x + 4, at.getMaxY() - 4 - (k + 1) * row, w - 11, row};
                 if (i == font()) rounded(r, kAccent);
-                text(all[i], {r.origin.x + 6, r.getMidY()}, i == font() ? kWhite : kText, 0, r.size.width - 12, 6.2f, i == font());
+                text(all[i], {r.origin.x + 6, r.getMidY()}, i == font() ? kOn : kText, 0, r.size.width - 12, 6.2f, i == font());
                 zone(r, fmt::format("font {}", i), "", [this, i](CCPoint) { s_o.font = i, closePanel(false); });
             }
             float const shown = std::min(1.f, static_cast<float>(rows) / std::max<size_t>(all.size(), 1)), high = h - 8, size = std::max(8.f, high * shown);
@@ -1390,7 +1384,7 @@ private:
                     CCRect const r{from + i * each, y, each, 13.5f};
                     bool const on = layers[i].first == p.zLayer;
                     if (on) rounded(r, kAccent);
-                    text(layers[i].second, middle(r), on ? kWhite : kFaint, .5f, each - 2, 5.8f, on);
+                    text(layers[i].second, middle(r), on ? kOn : kFaint, .5f, each - 2, 5.8f, on);
                     zone(r, layers[i].second, "", [this, &p, i](CCPoint) { p.zLayer = layers[i].first, m_build = true; });
                 }
                 y -= 16.5f;
@@ -1408,7 +1402,7 @@ private:
                     {"Ctrl Z", "Undo"}, {"Ctrl Y", "Redo"}, {"Ctrl J", "Duplicate"}, {"Ctrl V", "Picture from the clipboard"}, {"Ctrl S", "Save"}, {"Ctrl O", "Open"}, {"Ctrl 0", "Show all of the canvas"}, {"Ctrl Enter", "Place in level"}, {"Esc", "Let go, close"}};
                 for (int i = 0; i < 18; i++) {
                     float const left = x + i / 9 * (inner / 2 + 4), line = y - 9 - i % 9 * 15.5f;
-                    cap(keys[i].first, {left, line});
+                    put(look::cap(keys[i].first), {left, line});
                     text(keys[i].second, {left + 48, line}, kText, 0, inner / 2 - 50, 6.2f);
                 }
                 text("Every tool has a letter, hold the mouse over it to see which one. Double click a layer to rename it, drag it to move it.", {x, at.origin.y + 20}, kFaint, 0, inner, 5.8f);
@@ -1421,13 +1415,6 @@ private:
         float const half2 = inner / 2 - 2;
         textButton({x, at.origin.y + 9, half2, 16}, "Cancel", "Cancel (Esc)", [this] { closePanel(false); });
         textButton({x + half2 + 4, at.origin.y + 9, half2, 16}, is.done, fmt::format("{} (Enter)", is.done), [this] { closePanel(true); }, true);
-    }
-    float cap(std::string const& key, CCPoint at) { // looks like the key
-        auto l = look::text(key, 5.6f, kWhite, true);
-        float const w = std::max(11.f, l->getScaledContentWidth() + 7);
-        rounded({at.x, at.y - 6, w, 11}, kDark), rounded({at.x, at.y - 5, w, 10.5f}, kButton);
-        put(l, {at.x + w / 2, at.y + .3f});
-        return w;
     }
 
     // == every frame
@@ -1446,9 +1433,10 @@ private:
         m_world->setRotation(-CC_RADIANS_TO_DEGREES(std::atan2(to.y, to.x)));
         count(dt);
         if (m_rename >= 0 && !m_build && !CCIMEDispatcher::sharedDispatcher()->hasDelegate()) m_rename = -1, m_build = true; // done with Enter
+        if (std::exchange(m_seen, look::revision) != look::revision) m_build = true, m_glow->setColor(kStrong), m_drop->setColor(kAccent), m_chipBack->setColor(kDark), m_chip->setColor(kStrong);
         if (std::exchange(m_build, false)) build();
         slide();
-        m_pillAt = m_pillAt + (m_pillTo - m_pillAt) * std::min(1.f, dt * 20);
+        m_pillAt = m_pillAt + (m_pillTo - m_pillAt) * (look::moves ? std::min(1.f, dt * 20) : 1.f);
         if (m_pill) m_pill->setPosition(m_pillAt);
         if (m_hint) m_hint->setVisible(!m_pressed);
         m_drop->setVisible(m_dropAt >= 0);
@@ -1471,31 +1459,9 @@ private:
         if (m_held) { removeTip(); return; }
         if ((m_hoverTime += dt) > .4f && !m_keep && !z->tip.empty()) showTip(*z);
     }
-    // "What it is (its key)\nand more about it"
     void showTip(Zone const& z) {
-        auto const end = z.tip.find('\n');
-        std::string title = z.tip.substr(0, end), key;
-        if (auto const k = title.rfind(" ("); k != std::string::npos && title.ends_with(')')) key = title.substr(k + 2, title.size() - k - 3), title.resize(k);
-        auto node = CCNode::create();
-        auto const was = std::exchange(m_in, node);
-        auto name = look::text(title, 6.6f, kWhite, true), more = look::text(end == std::string::npos ? "" : z.tip.substr(end + 1), 5.8f, kFaint);
-        more->setMaxWidth(170 / .58f);
-        float w = name->getScaledContentWidth(), const high = end == std::string::npos ? 0 : more->getScaledContentHeight() + 3;
-        if (!key.empty()) w += 5 + std::max(11.f, look::text(key, 5.6f, kWhite, true)->getScaledContentWidth() + 7);
-        CCSize const size{std::max(w, high > 0 ? more->getScaledContentWidth() : 0) + 14, high + 19};
-        CCRect const r{-size.width / 2, -size.height / 2, size.width, size.height};
-        put(shadow(r.size), {0, -2}), rounded({r.origin.x - .5f, r.origin.y - .5f, size.width + 1, size.height + 1}, kLine, 5.5f), rounded(r, kDark, 5);
-        name->setAnchorPoint({0, .5f}), put(name, {r.origin.x + 7, r.getMaxY() - 9.5f});
-        if (!key.empty()) cap(key, {r.origin.x + 12 + name->getScaledContentWidth(), r.getMaxY() - 9.5f});
-        if (high > 0) more->setAnchorPoint({0, 1}), put(more, {r.origin.x + 7, r.getMaxY() - 17});
-        m_in = was;
-        auto const win = screen();
-        bool const above = z.at.getMinY() < 90;
-        node->setPosition({std::clamp(z.at.getMidX(), size.width / 2 + 4, win.width - size.width / 2 - 4), above ? z.at.getMaxY() + size.height / 2 + 5 : z.at.getMinY() - size.height / 2 - 5});
-        if (z.at.getMaxX() < kGap + kLeft && z.at.getMaxY() < win.height - kGap - kTop) node->setPosition({2 * kGap + kLeft + size.width / 2, std::max(z.at.getMidY(), size.height / 2 + kGap)}); // tools have it next to them
-        node->setScale(.9f), node->runAction(CCEaseOut::create(CCScaleTo::create(.1f, 1), 2));
-        addChild(node, 3);
-        m_keep = node;
+        bool const tool = z.at.getMaxX() < kGap + kLeft && z.at.getMaxY() < screen().height - kGap - kTop; // they have it next to them
+        addChild(m_keep = tip(z.tip, z.at, tool), 3);
     }
     void removeTip() { if (m_keep) m_keep->removeFromParent(), m_keep = nullptr; }
     void chip(std::string const& s) { // next to the mouse

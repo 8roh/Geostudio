@@ -1,3 +1,4 @@
+#include <pages/pages.hpp>
 #include "MainHooks.hpp"
 #include <Geode/ui/GeodeUI.hpp>
 #include "nodes/ShadowLabel.hpp"
@@ -441,7 +442,7 @@ bool MainEditorPauseLayer::init(LevelEditorLayer* layer) {
     icon->setPositionY(icon->getPositionY() - 1.f);
 
     auto tinkerBtn = CCMenuItemExt::createSpriteExtra(bg, [] (auto sender) {
-        tinker::ui::SettingsPopup::create(false)->show();
+        pages::settings();
     });
     tinkerBtn->setZOrder(1000);
     tinkerBtn->setID("tinker-settings"_spr);

@@ -1,11 +1,15 @@
-// In-game self test, only built with -DGEOSTUDIO_SELFTEST=ON. Start a copy of the game with --geode:8ro.geostudio.test=studio, pictures, rest or gaps
+// In-game self test, only built with -DGEOSTUDIO_SELFTEST=ON. Start a copy of the game with --geode:8ro.geostudio.test=studio, pictures, rest, gaps, structures or look
 // Results go to selftest.txt and *.png in the save folder of the mod.
+#include <utils/Command.hpp>
 #include "../src/gaps/limits.hpp"
 #include "../src/gaps/compat.hpp"
 #include "../src/studio/core.hpp"
 #include "../src/utils/GMD.hpp"
 #include "../src/features/backups/Backup.hpp"
 #include <settings/SettingsPopup.hpp>
+#include <look/look.hpp>
+#include <structures/structures.hpp>
+#include <structures/text.hpp>
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
@@ -50,9 +54,9 @@ static int missing(CCNode* in) { // pictures that are the pink and black one ins
     for (auto c : CCArrayExt<CCNode*>(in->getChildren())) n += missing(c);
     return n;
 }
-static void pictures(std::string const& where) {
+static void pictures(std::string const& where, std::vector<std::string> const& ids = {"gap-tools"_spr, "gap-tools-open"_spr}) {
     int n = 0;
-    for (auto id : {"gap-tools"_spr, "gap-tools-open"_spr}) if (auto node = byId(CCScene::get(), id)) n += missing(node); else n++;
+    for (auto const& id : ids) if (auto node = byId(CCScene::get(), id)) n += missing(node); else n++;
     check(!n, fmt::format("{} pictures are missing in {}", n, where));
 }
 static LevelEditorLayer* editor() { return LevelEditorLayer::get(); }
@@ -469,6 +473,204 @@ static void gapSteps(auto& add) {
     });
 }
 
+static std::vector<CCPoint> places() {
+    std::vector<CCPoint> all;
+    for (auto o : CCArrayExt<GameObject*>(editor()->m_objects)) all.push_back(o->getPosition());
+    return all;
+}
+static std::string placesText() { std::string s; for (auto p : places()) s += fmt::format(" {:.1f},{:.1f}", p.x, p.y); return s; }
+static void clear() { editor()->m_editorUI->deselectAll(); while (editor()->m_objects->count()) { Ref o = static_cast<GameObject*>(editor()->m_objects->objectAtIndex(0)); editor()->removeObject(o, true); } }
+static CCPoint seen(CCPoint level) { return editor()->m_objectLayer->convertToWorldSpace(level); }
+static void set(char const* key, auto v) { Mod::get()->setSettingValue(key, v); }
+static std::filesystem::path structuresFolder() { return in("structures"); }
+
+// what gets copied, stamped, saved and repeated
+static void structureSteps(auto& add) {
+    add(.1f, [] {
+        std::filesystem::remove_all(structuresFolder()); // of the test copy
+        auto ui = editor()->m_editorUI;
+        lookAt({600, 300});
+        auto all = CCArray::create();
+        for (auto [id, at] : {std::pair{1, CCPoint{495, 225}}, {8, {525, 225}}, {289, {555, 225}}}) all->addObject(editor()->createObject(id, at, true));
+        auto turned = static_cast<GameObject*>(all->objectAtIndex(1));
+        turned->setRotation(30);
+        ui->selectObjects(all, true), ui->updateButtons();
+        look::testMouse = seen({700, 320});
+        ui->doCopyObjects(false);
+        ui->doPasteObjects(false);
+        auto const p = places();
+        check(p.size() == 6 && ccpDistance(p[3], {675, 315}) < .1f && ccpDistance(p[5], {735, 315}) < .1f, "it gets pasted at the mouse, and on the grid:" + placesText());
+        check(ui->getSelectedObjects()->count() == 3, "and is selected");
+        ui->undoLastAction(nullptr);
+        check(places().size() == 3, "undo takes all of it away");
+        ui->redoLastAction(nullptr);
+        check(places().size() == 6, "redo brings it back");
+        ui->undoLastAction(nullptr);
+        set("paste-at-mouse", false);
+        ui->doPasteObjects(false);
+        check(places().size() == 6, "the way of the game still works:" + placesText());
+        ui->undoLastAction(nullptr);
+        set("paste-at-mouse", true);
+        // flipping and turning like the game does
+        typeinfo_cast<CCMenuItem*>(byId(byId(CCScene::get(), "toolbar-categories-menu"), "edit-button"))->activate();
+        ui->selectAll();
+        std::string const before = ui->copyObjects(ui->getSelectedObjects(), false, true);
+        for (auto [what, mine, name] : {std::tuple{command::FlipX, structures::flipped(structures::read(before), false), "flip"}, {command::FlipY, structures::flipped(structures::read(before), true), "flip down"}, {command::RotateCW, structures::turned(structures::read(before), 90), "turn"}}) {
+            ui->transformObjectCall(what);
+            auto const theirs = structures::read(std::string(ui->copyObjects(ui->getSelectedObjects(), false, true)));
+            bool same = theirs.size() == mine.size();
+            auto num = [](structures::Object const& o, char const* k) { auto v = structures::get(o, k); return v ? structures::number(*v) : 0; };
+            auto const a = structures::box(theirs), b = structures::box(mine); // the game may turn around another middle
+            for (size_t i = 0; same && i < mine.size(); i++) {
+                for (auto k : {"4", "5"}) same &= num(theirs[i], k) == num(mine[i], k);
+                same &= std::abs(std::remainder(num(theirs[i], "6") - num(mine[i], "6"), 360)) < .01 && std::abs(num(theirs[i], "2") - a.x() - num(mine[i], "2") + b.x()) < .01 && std::abs(num(theirs[i], "3") - a.y() - num(mine[i], "3") + b.y()) < .01;
+            }
+            check(same, std::string(name) + " is the same as with the button of the game");
+            if (!same) report("  game " + structures::write(theirs)), report("  mine " + structures::write(mine));
+            ui->undoLastAction(nullptr);
+        }
+    });
+    add(.1f, [] { // the keys of the game itself
+        auto ui = editor()->m_editorUI;
+        auto press = [&](enumKeyCodes k) {
+            auto d = CCDirector::get()->getKeyboardDispatcher();
+            d->updateModifierKeys(false, true, false, false);
+            check(d->getControlKeyPressed(), "Ctrl is down");
+            d->dispatchKeyboardMSG(k, true, false, 0), d->dispatchKeyboardMSG(k, false, false, 0);
+            d->updateModifierKeys(false, false, false, false);
+        };
+        ui->selectAll();
+        look::testMouse = seen({700, 320});
+        press(KEY_C), press(KEY_V);
+        check(places().size() == 6 && ccpDistance(places()[3], {675, 315}) < .1f, "Ctrl+C and Ctrl+V of the game:" + placesText());
+        ui->undoLastAction(nullptr);
+        ui->selectAll();
+        press(KEY_D);
+        check(places().size() == 6 && ccpDistance(places()[3], places()[0]) < .1f, "Ctrl+D leaves it where it is:" + placesText());
+        ui->undoLastAction(nullptr);
+    });
+    add(.1f, [] {
+        auto ui = editor()->m_editorUI;
+        ui->selectAll();
+        float const was = static_cast<GameObject*>(editor()->m_objects->objectAtIndex(0))->getRotation();
+        for (auto [id, by] : {std::pair{"keybind-rotate-45-cw", 45.f}, {"keybind-rotate-45-ccw", 0.f}}) {
+            KeybindSettingPressedEventV3(Mod::get(), id).send(Keybind(), true, false, 0.);
+            check(std::abs(static_cast<GameObject*>(editor()->m_objects->objectAtIndex(0))->getRotation() - was - by) < .1f, std::string("turns by 45: ") + id);
+        }
+    });
+    add(.1f, [] { look::testMouse = seen({700, 360}); editor()->m_editorUI->deselectAll(); key(KEY_B, KeyboardModifier::Control); });
+    add(.2f, [] {
+        check(byId(CCScene::get(), "stamp"_spr), "Ctrl+B shows it at the mouse");
+        shot("stamp");
+        key(KEY_E);
+    });
+    add(.2f, [] {
+        shot("stamp turned");
+        touch({seen({700, 360})}), touch({seen({640, 360})});
+        check(places().size() == 9, "every click places it:" + placesText());
+        touch({seen({700, 360}) - CCPoint{0, 4000}});
+        check(places().size() == 9, "but not on the buttons");
+        key(KEY_Escape);
+    });
+    add(.2f, [] {
+        check(!byId(CCScene::get(), "stamp"_spr), "Esc ends it");
+        auto ui = editor()->m_editorUI;
+        ui->undoLastAction(nullptr), ui->undoLastAction(nullptr);
+        check(places().size() == 3, "two undos for two clicks");
+        ui->selectAll();
+        key(KEY_X, KeyboardModifier::Control);
+        check(places().empty(), "Ctrl+X cuts");
+        ui->undoLastAction(nullptr);
+        check(places().size() == 3, "and undo brings it back");
+        ui->selectAll();
+        key(KEY_C, KeyboardModifier::Control | KeyboardModifier::Shift);
+    });
+    add(.3f, [] {
+        check(structures::saved().size() == 1 && structures::read(structures::saved()[0].second).size() == 3, "Ctrl+Shift+C saves it");
+        check(byId(CCScene::get(), "structures"_spr), "and shows it");
+        for (int i = 0; i < 9; i++) std::ofstream(structuresFolder() / fmt::format("Saved {}.txt", i)) << "1," << std::array{1, 8, 35, 36, 289, 84, 1332, 1705, 467}[i] << ",2,300,3,195;1,1,2,330,3,195;";
+        std::ofstream(structuresFolder() / "broken.txt") << "no objects, 1,2,3;;;,";
+        key(KEY_V, KeyboardModifier::Control | KeyboardModifier::Shift);
+    });
+    add(.2f, [] { check(!byId(CCScene::get(), "structures"_spr), "its key closes it"); key(KEY_V, KeyboardModifier::Control | KeyboardModifier::Shift); });
+    add(.6f, [] { check(structures::saved().size() == 10, "broken files are left out"); look::testMouse = seen({700, 360}); click("structure Saved 8"); });
+    add(.3f, [] { check(byId(CCScene::get(), "stamp"_spr), "a click on one stamps it"); shot("structures"); pictures("Structures", {"structures"_spr}); key(KEY_Escape); click("Delete structure"); });
+    add(.2f, [] { shot("structures delete"); click("Delete"); });
+    add(.2f, [] { check(structures::saved().size() == 9, "it can be deleted"); click("Copied"); });
+    add(.3f, [] { shot("structures copied"); click("Repeat"); });
+    add(.2f, [] {
+        auto ui = editor()->m_editorUI;
+        ui->selectAll(), ui->updateButtons();
+        click("Its height");
+    });
+    add(.2f, [] { shot("structures repeat"); click("Repeat it"); });
+    add(.2f, [] {
+        auto const p = places();
+        check(p.size() == 12 && ccpDistance(p[3], p[0] + (p[6] - p[3])) < .1f, "repeated 3 times:" + placesText());
+        editor()->m_editorUI->undoLastAction(nullptr);
+        check(places().size() == 3, "one undo for all");
+        click("X"), clear();
+        std::filesystem::remove_all(structuresFolder());
+        look::testMouse.reset();
+    });
+}
+
+// the clean editor, the themes, the settings page and the search
+static void lookSteps(auto& add) {
+    add(.1f, [] {
+        auto ui = editor()->m_editorUI;
+        auto all = CCArray::create();
+        for (int i = 0; i < 4; i++) all->addObject(editor()->createObject(i ? 1 : 8, {500.f + 30 * i, 225.f}, true));
+        lookAt({560, 260}), ui->selectObjects(all, true), ui->updateButtons();
+    });
+    for (auto [button, name] : {std::pair{"edit-button", "edit"}, {"delete-button", "delete"}, {"view-button", "view"}, {"build-button", "build"}}) {
+        add(.2f, [=] { typeinfo_cast<CCMenuItem*>(byId(byId(CCScene::get(), "toolbar-categories-menu"), button))->activate(); });
+        add(.4f, [=] { shot(std::string("clean ") + name); });
+    }
+    add(.1f, [] { auto i = byId(CCScene::get(), "copy-button"); look::testMouse = i->convertToWorldSpace(i->getContentSize() / 2); });
+    add(.8f, [] { shot("clean tip"); look::testMouse.reset(); });
+    add(.1f, [] {
+        set("look-clean", false);
+    });
+    add(.3f, [] {
+        int faces = 0, hidden = 0;
+        auto count = [&](auto& self, CCNode* n) -> void { faces += n->getID() == "face"_spr || n->getID() == "card"_spr; if (auto i = typeinfo_cast<CCMenuItemSprite*>(n)) hidden += i->getNormalImage() && !i->getNormalImage()->isVisible(); for (auto c : CCArrayExt<CCNode*>(n->getChildren())) self(self, c); };
+        count(count, editor()->m_editorUI);
+        check(!faces, fmt::format("turned off nothing of it is left, {} hidden pictures", hidden));
+        shot("clean off");
+        set("look-clean", true);
+    });
+    add(.3f, [] { shot("clean again"); set("look-names", false); });
+    add(.3f, [] { shot("clean no names"); set("look-names", true); click("settings-open"_spr); });
+    add(.4f, [] { shot("settings look"); pictures("Settings", {"settings"_spr, "EditorUI"}); click("theme Midnight"); });
+    add(.2f, [] { click("color Green"); });
+    add(.4f, [] { check(Mod::get()->getSettingValue<std::string>("look-base") == "Midnight", "a theme can be chosen"); shot("settings midnight"); });
+    for (auto page : {"Structures", "Editor", "Grid", "Keys", "More"}) { add(.1f, [=] { click(std::string("page ") + page); }); add(.3f, [=] { shot(std::string("settings ") + page); }); }
+    add(.1f, [] { click("page Editor"); });
+    add(.1f, [] { bool const was = Mod::get()->getSettingValue<bool>("view-menu"); click("view-menu"); check(Mod::get()->getSettingValue<bool>("view-menu") != was, "a switch switches"); });
+    add(.1f, [] { click("view-menu"); click("page Keys"); });
+    add(.1f, [] { click("keybind-settings"); });
+    add(.1f, [] { key(KEY_F7); check(Mod::get()->getSettingValue<std::vector<Keybind>>("keybind-settings") == std::vector{Keybind(KEY_F7, KeyboardModifier::None)}, "a key can be changed"); Mod::get()->getSetting("keybind-settings")->reset(); });
+    add(.1f, [] { set("look-base", std::string("Light")); click("page Look"); });
+    add(.4f, [] { shot("settings light"); key(KEY_Escape); });
+    add(.3f, [] { check(!byId(CCScene::get(), "settings"_spr), "Esc closes the settings"); shot("clean light"); click("gap-tools-open"_spr); });
+    add(.4f, [] { shot("gaps light"); click("X"); click("studio-open"_spr); });
+    add(.5f, [] { shot("studio light"); set("look-base", std::string("Black")), set("look-accent", ccColor3B{62, 122, 242}); });
+    add(.4f, [] { shot("studio black"); press("Close"); });
+    add(.5f, [] { shot("clean black"); set("look-base", std::string("Plum")), set("look-accent", ccColor3B{236, 78, 152}); key(KEY_K, KeyboardModifier::Control); });
+    add(.3f, [] { check(byId(CCScene::get(), "search"_spr), "Ctrl+K opens the search"); shot("search"); if (auto t = typeinfo_cast<TextInput*>(byId(CCScene::get(), "What do you want to do?"))) t->setString("gri", true); });
+    add(.3f, [] { shot("search grid"); key(KEY_Escape); });
+    add(.2f, [] { key(KEY_K, KeyboardModifier::Control); });
+    add(.2f, [] { if (auto t = typeinfo_cast<TextInput*>(byId(CCScene::get(), "What do you want to do?"))) t->setString("struct settings", true); });
+    add(.2f, [] { key(KEY_Enter); });
+    add(.3f, [] { check(byId(CCScene::get(), "settings"_spr) && !byId(CCScene::get(), "search"_spr), "Enter does what was found"); key(KEY_Escape); });
+    add(.3f, [] { editor()->m_editorUI->onPlaytest(nullptr); });
+    add(.6f, [] { shot("clean playtest"); editor()->m_editorUI->onStopPlaytest(nullptr); });
+    add(.3f, [] { editor()->m_editorUI->showUI(false); });
+    add(.3f, [] { shot("clean hidden"); editor()->m_editorUI->showUI(true); });
+    add(.3f, [] { shot("clean shown"); });
+}
+
 static void steps(std::string const& which) {
     auto add = [](float wait, std::function<void()> f, std::function<bool()> until = {}) { s_steps.push_back({wait, std::move(f), std::move(until)}); };
     add(.1f, [] {
@@ -500,7 +702,7 @@ static void steps(std::string const& which) {
     add(.1f, [] { click("view-button"); });
     add(.4f, [] { check(alpha::editor_tabs::getTab("view"_spr), "our page is in the View tab"); shot("view"); alpha::editor_tabs::getMode(alpha::editor_tabs::View)->switchTab("view"_spr); });
     add(.4f, [] { shot("view ours"); click("build-button"); });
-    if (which == "gaps") gapSteps(add); else if (which == "rest") restSteps(add); else if (which == "pictures") pictureSteps(add); else studioSteps(add);
+    if (which == "structures") structureSteps(add); else if (which == "look") lookSteps(add); else if (which == "gaps") gapSteps(add); else if (which == "rest") restSteps(add); else if (which == "pictures") pictureSteps(add); else studioSteps(add);
     add(.5f, [] { finish("everything"); });
 }
 

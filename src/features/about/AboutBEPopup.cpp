@@ -1,3 +1,4 @@
+#include <pages/pages.hpp>
 #include "AboutBEPopup.hpp"
 #include "ChangelogPopup.hpp"
 #include <Geode/ui/GeodeUI.hpp>
@@ -179,7 +180,7 @@ void AboutBEPopup::onChangelog(CCObject*) {
     ChangelogPopup::create()->show();
 }
 void AboutBEPopup::onSettings(CCObject*) {
-    tinker::ui::SettingsPopup::create(false)->show();
+    pages::settings();
 }
 void AboutBEPopup::onSpecialThanks(CCObject*) {
     SpecialThanksPopup::create()->show();

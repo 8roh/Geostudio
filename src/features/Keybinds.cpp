@@ -1,3 +1,4 @@
+#include <utils/Command.hpp>
 #include <Geode/DefaultInclude.hpp>
 
 #ifdef GEODE_IS_DESKTOP
@@ -19,13 +20,13 @@ struct $modify(EditorUI) {
             return false;
 
         this->defineKeybind("keybind-rotate-45-ccw", [this]() {
-            this->transformObjectCall(EditCommand::RotateCCW45);
+            this->transformObjectCall(command::RotateCCW45);
         });
         this->defineKeybind("keybind-rotate-45-cw", [this]() {
-            this->transformObjectCall(EditCommand::RotateCW45);
+            this->transformObjectCall(command::RotateCW45);
         });
         this->defineKeybind("keybind-rotate-snap", [this]() {
-            this->transformObjectCall(EditCommand::RotateSnap);
+            this->transformObjectCall(command::RotateSnap);
         });
         this->defineKeybind("keybind-show-scale", [this]() {
             if (auto scaleBtn = this->querySelector("scale-button")) {

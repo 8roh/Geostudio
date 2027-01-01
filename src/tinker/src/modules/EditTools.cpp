@@ -1,3 +1,4 @@
+#include <utils/Command.hpp>
 #include "modules/EditTools.hpp"
 #include <alphalaneous.editortab_api/API.hpp>
 #include "modules/AdvancedGridControls.hpp"
@@ -260,7 +261,7 @@ void ETEditorUI::transformObjectCall(EditCommand command) {
         EditorUI::transformObjectCall(command);
         return;
     }
-    if (command == EditCommand::FlipX || command == EditCommand::FlipY) {
+    if (command == ::command::FlipX || command == ::command::FlipY) {
         fields->m_isFlipping = true;
     }
     EditorUI::transformObjectCall(command);

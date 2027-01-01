@@ -1,3 +1,4 @@
+#include <utils/Command.hpp>
 #include "modules/ImprovedEditTab.hpp"
 #include "MainHooks.hpp"
 #include <alphalaneous.editortab_api/API.hpp>
@@ -251,14 +252,14 @@ bool EditControls::init(CCArray* buttons, const CCSize& size) {
     
 ////// COMMENT OUT
     auto flipXButton = createButton("edit_flipXBtn_001.png", 1.f, [] (auto sender) {
-        EditorUI::get()->transformObjectCall(EditCommand::FlipX);
+        EditorUI::get()->transformObjectCall(command::FlipX);
     }, false);
     flipXButton->setPosition(arrowContainer->getContentSize() / 2.f);
 
     arrowContainer->addChild(flipXButton);
 
     auto flipYButton = createButton("edit_flipYBtn_001.png", 1.f, [] (auto sender) {
-        EditorUI::get()->transformObjectCall(EditCommand::FlipY);
+        EditorUI::get()->transformObjectCall(command::FlipY);
     }, false);
     flipYButton->setPosition(arrowContainer->getContentSize() / 2.f);
 

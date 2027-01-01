@@ -1,4 +1,5 @@
 #include <Geode/modify/EditorUI.hpp>
+#include <structures/structures.hpp>
 #include <Geode/utils/general.hpp>
 #include <Geode/ui/Notification.hpp>
 #include <Geode/binding/GameManager.hpp>
@@ -25,21 +26,18 @@ class $modify(EditorUI) {
     // onDuplicate doesn't get overwritten
     void doCopyObjects(bool idk) {
         EditorUI::doCopyObjects(idk);
+        structures::copied(GameManager::get()->m_editorClipboard);
         if (Mod::get()->template getSettingValue<bool>("copy-paste-from-clipboard")) {
             clipboard::write(GameManager::get()->m_editorClipboard);
         }
     }
     void doPasteObjects(bool idk) {
-        if (
-            Mod::get()->template getSettingValue<bool>("copy-paste-from-clipboard") &&
-            isProbablyObjectString(clipboard::read())
-        ) {
+        bool const other = Mod::get()->template getSettingValue<bool>("copy-paste-from-clipboard") && isProbablyObjectString(clipboard::read())
+            && clipboard::read() != std::string(GameManager::get()->m_editorClipboard);
+        if (other) {
             GameManager::get()->m_editorClipboard = clipboard::read();
-            EditorUI::doPasteObjects(idk);
             Notification::create("Pasted Objects from Clipboard", NotificationIcon::Info)->show();
         }
-        else {
-            EditorUI::doPasteObjects(idk);
-        }
+        if (!structures::pasteAtMouse(GameManager::get()->m_editorClipboard, idk)) EditorUI::doPasteObjects(idk);
     }
 };
