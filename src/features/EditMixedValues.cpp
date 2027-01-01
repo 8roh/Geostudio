@@ -157,6 +157,7 @@ protected:
         // m_config.nextFreeFunction will never be an empty object because the
         // button for the callback is only created if the function is present
         m_config.nextFreeFunction(sender);
+        this->updateLabel();
     }
 
     bool isMixed() const {
@@ -207,8 +208,17 @@ public:
 
     void replace(CCTextInputNode*& inputMember, CCNode* menu) {
         if (!menu) return;
-        inputMember = m_input->getInputNode();
-        
+        // The popup still writes into its own input, so that one stays, far away from every click
+        if (inputMember) {
+            auto ref = Ref(inputMember);
+            inputMember->removeFromParent();
+            if (m_input) m_input->setID(inputMember->getID());
+            inputMember->setID("");
+            inputMember->setVisible(false);
+            inputMember->setPosition(ccp(-10000, -10000));
+            this->addChild(inputMember);
+        }
+
         this->setPosition(menu->getPosition());
         menu->getParent()->addChild(this);
 
@@ -229,10 +239,6 @@ public:
                 m_arrowRightBtn->setID(id);
                 continue;
             }
-            if (string::contains(id, "input")) {
-                m_input->setID(id);
-                continue;
-            }
             if (string::contains(id, "label")) {
                 if (m_title) m_title->setID(id);
                 continue;
@@ -247,8 +253,7 @@ public:
         if (this->isMixed()) {
             auto minmax = this->getMinMax();
             m_input->setEnabled(false);
-            m_input->getInputNode()->m_textLabel->setOpacity(255);
-            m_input->defocus();
+            m_input->detachWithIME();
             m_unmixBtn->setVisible(true);
             m_input->setString(fmt::format("{}..{}", minmax.min, minmax.max));
         }
@@ -287,7 +292,7 @@ class $modify(SetGroupIDLayer) {
                 .nextFreeFunction = [this](CCObject* sender) { this->onNextFreeEditorLayer1(sender); }
             },
             "Editor L", "GJ_arrow_02_001.png"
-        )->replace(m_editorLayerInput, m_mainLayer->querySelector("editor-layer-menu"));
+        )->replace(m_editorLayerInput, m_mainLayer->querySelector("editor-layer-container"));
         
         MixedValuesInput<short>::create(
             obj, objs, MixedValuesConfig<short> {
@@ -305,7 +310,7 @@ class $modify(SetGroupIDLayer) {
                 .nextFreeFunction = [this](CCObject* sender) { this->onNextFreeEditorLayer2(sender); }
             },
             "Editor L2", "GJ_arrow_03_001.png"
-        )->replace(m_editorLayer2Input, m_mainLayer->querySelector("editor-layer-2-menu"));
+        )->replace(m_editorLayer2Input, m_mainLayer->querySelector("editor-layer-2-container"));
         
         MixedValuesInput<int>::create(
             obj, objs, MixedValuesConfig<int> {
@@ -336,7 +341,7 @@ class $modify(SetGroupIDLayer) {
                 },
             },
             "Z Order", "GJ_arrow_02_001.png"
-        )->replace(m_zOrderInput, m_mainLayer->querySelector("z-order-menu"));
+        )->replace(m_zOrderInput, m_mainLayer->querySelector("z-order-container"));
 
         if (m_orderInput) {
             MixedValuesInput<int>::create(
@@ -358,7 +363,7 @@ class $modify(SetGroupIDLayer) {
                     .placeholderInputText = "ORD"
                 },
                 nullptr, "GJ_arrow_02_001.png"
-            )->replace(m_orderInput, m_mainLayer->querySelector("channel-order-menu"));
+            )->replace(m_orderInput, m_mainLayer->querySelector("channel-order-container"));
         }
         if (m_channelInput) {
             MixedValuesInput<int>::create(
@@ -382,7 +387,7 @@ class $modify(SetGroupIDLayer) {
                     .nextFreeBtnOffset = ccp(-128, -30)
                 },
                 nullptr, "GJ_arrow_02_001.png"
-            )->replace(m_channelInput, m_mainLayer->querySelector("channel-menu"));
+            )->replace(m_channelInput, m_mainLayer->querySelector("channel-container"));
         }
 
         return true;

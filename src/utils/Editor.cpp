@@ -55,7 +55,7 @@ class $modify(GameManager) {
     void returnToLastScene(GJGameLevel* level) {
         auto editor = LevelEditorLayer::get();
         if (editor && m_sceneEnum == 3) {
-            EditorExitEvent().send();
+            BEEditorExitEvent().send();
         }
         if (SCENE_TO_RETURN_TO) {
             cocos::switchToScene(SCENE_TO_RETURN_TO);
@@ -168,15 +168,13 @@ class $modify(EditorPauseLayer) {
             return false;
 
         if (be::isViewOnlyEditor(lel)) {
-            for (auto node : CCArrayExt<CCNode*>(this->getChildByID("resume-menu")->getChildren())) {
-                if (node->getID() == "resume-button" || node->getID() == "exit-button") continue;
-                disableBtn(node);
-            }
-            for (auto node : CCArrayExt<CCNode*>(this->getChildByID("small-actions-menu")->getChildren())) {
-                disableBtn(node);
-            }
-            for (auto node : CCArrayExt<CCNode*>(this->getChildByID("actions-menu")->getChildren())) {
-                disableBtn(node);
+            for (auto id : { "resume-menu", "settings-menu" }) {
+                auto menu = this->getChildByID(id);
+                if (!menu) continue;
+                for (auto node : CCArrayExt<CCNode*>(menu->getChildren())) {
+                    if (node->getID() == "resume-button" || node->getID() == "exit-button") continue;
+                    disableBtn(node);
+                }
             }
         }
         

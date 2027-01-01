@@ -4,8 +4,7 @@
 #include <Geode/ui/MDTextArea.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/utils/web.hpp>
-#include <features/supporters/SupportersPopup.hpp>
-#include <features/supporters/ActivateLicensePopup.hpp>
+#include "settings/SettingsPopup.hpp"
 
 struct Dev {
     const char* name;
@@ -48,78 +47,43 @@ bool AboutBEPopup::init() {
 
     m_noElasticity = true;
 
-    this->setTitle("About BetterEdit");
+    this->setTitle("About Geostudio");
     this->addCorners(Corner::Blue, Corner::Gold);
-
-    // main dev
 
     auto developedBy = CCLabelBMFont::create("Developed by", "goldFont.fnt");
     developedBy->setScale(.7f);
     m_mainLayer->addChildAtPosition(developedBy, Anchor::Center, ccp(0, 90));
 
-    auto hjfod = Dev {
-        .name = "HJfod",
-        .links = {
-            { "gj_ytIcon_001.png", "https://youtube.com/hjfod" },
-            { "gj_twIcon_001.png", "https://twitter.com/hjfod" },
-            { "geode.loader/github.png", "https://github.com/hjfod" },
-            { "geode.loader/gift.png", "https://ko-fi.com/hjfod" },
-        }
+    auto dev = Dev {
+        .name = "8ro",
+        .links = { { "geode.loader/github.png", "https://github.com/8roh" } }
     }.create(this, true);
-    m_mainLayer->addChildAtPosition(hjfod, Anchor::Center, ccp(0, 60));
+    m_mainLayer->addChildAtPosition(dev, Anchor::Center, ccp(0, 60));
 
-    // other devs
+    // Nearly all of this mod is the work of these people
 
-    auto credits = CCLabelBMFont::create("Contributors", "goldFont.fnt");
-    credits->setScale(.6f);
-    m_mainLayer->addChildAtPosition(credits, Anchor::Center, ccp(0, 15));
+    auto credits = CCLabelBMFont::create("Built on BetterEdit by HJfod and Tinker by Alphalaneous", "goldFont.fnt");
+    credits->limitLabelWidth(325, .6f, .1f);
+    m_mainLayer->addChildAtPosition(credits, Anchor::Center, ccp(0, 20));
 
     auto devs = CCNode::create();
     devs->setContentSize({ 325, 90 });
     devs->setAnchorPoint({ .5f, .5f });
     for (auto dev : {
-        Dev {
-            .name = "ninXout",
-            .links = {
-                { "gj_ytIcon_001.png", "https://youtube.com/@ninXout" },
-                { "gj_twIcon_001.png", "https://twitter.com/ninXout" },
-                { "geode.loader/github.png", "https://github.com/ninXout" },
-            }
-        },
-        Dev {
-            .name = "TheSillyDoggo",
-            .links = {
-                { "gj_ytIcon_001.png", "https://www.youtube.com/@TheSillyDoggo" },
-                { "gj_twIcon_001.png", "https://twitter.com/TheSillyDoggo" },
-                { "geode.loader/github.png", "https://github.com/TheSillyDoggo" },
-            }
-        },
-        Dev {
-            .name = "Fleym",
-            .links = {
-                { "geode.loader/github.png", "https://github.com/Fleeym" }
-            }
-        },
-        Dev {
-            .name = "CattoDev",
-            .links = {
-                { "gj_ytIcon_001.png", "https://youtube.com/@CattoGD" },
-                { "gj_twIcon_001.png", "https://twitter.com/cattodevgd/" },
-            }
-        },
-        Dev {
-            .name = "Mat",
-            .links = {
-                { "geode.loader/github.png", "https://github.com/matcool" },
-            }
-        },
-        Dev {
-            .name = "Alphalaneous",
-            .links = {
-                { "geode.loader/github.png", "https://github.com/Alphalaneous" },
-                { "gj_twIcon_001.png", "https://twitter.com/Alphalaneous" },
-            }
-        },
+        Dev { .name = "HJfod", .links = {
+            { "geode.loader/github.png", "https://github.com/hjfod" },
+            { "gj_ytIcon_001.png", "https://youtube.com/hjfod" },
+            { "geode.loader/gift.png", "https://ko-fi.com/hjfod" },
+        } },
+        Dev { .name = "Alphalaneous", .links = {
+            { "geode.loader/github.png", "https://github.com/Alphalaneous" },
+            { "gj_twIcon_001.png", "https://twitter.com/Alphalaneous" },
+        } },
+        Dev { .name = "ninXout", .links = { { "geode.loader/github.png", "https://github.com/ninXout" } } },
+        Dev { .name = "TheSillyDoggo", .links = { { "geode.loader/github.png", "https://github.com/TheSillyDoggo" } } },
+        Dev { .name = "Fleym", .links = { { "geode.loader/github.png", "https://github.com/Fleeym" } } },
+        Dev { .name = "CattoDev", .links = { { "gj_ytIcon_001.png", "https://youtube.com/@CattoGD" } } },
+        Dev { .name = "Mat", .links = { { "geode.loader/github.png", "https://github.com/matcool" } } },
     }) {
         auto label = dev.create(this, false);
         label->setLayoutOptions(AxisLayoutOptions::create()->setScaleLimits(.1f, .65f));
@@ -128,9 +92,9 @@ bool AboutBEPopup::init() {
     devs->setLayout(
         RowLayout::create()
             ->setCrossAxisOverflow(true)
-            ->setGap(20.f)
+            ->setGap(14.f)
     );
-    m_mainLayer->addChildAtPosition(devs, Anchor::Center, ccp(0, -15));
+    m_mainLayer->addChildAtPosition(devs, Anchor::Center, ccp(0, -12));
 
     // actions
 
@@ -143,8 +107,6 @@ bool AboutBEPopup::init() {
         { "suggest-btn", "Suggest a Feature", menu_selector(AboutBEPopup::onSuggestFeature) },
         { "changelog-btn", "Changelog", menu_selector(AboutBEPopup::onChangelog) },
         { "special-thanks-btn", "Special Thanks", menu_selector(AboutBEPopup::onSpecialThanks) },
-        { "support-btn", "Support BE", menu_selector(AboutBEPopup::onSupport) },
-        { "supporters-btn", "Supporters", menu_selector(AboutBEPopup::onSupporters) },
     }) {
         auto spr = ButtonSprite::create(std::get<1>(pair), "goldFont.fnt", "GJ_button_05.png", .8f);
         spr->setScale(.55f);
@@ -156,10 +118,6 @@ bool AboutBEPopup::init() {
     menu->setLayout(RowLayout::create()->setGrowCrossAxis(true));
     m_mainLayer->addChildAtPosition(menu, Anchor::Center, ccp(0, -60));
 
-    pro::addAboutPopupStuff(this);
-
-    // BE links
-
     auto linksMenu = CCMenu::create();
     linksMenu->setAnchorPoint({ .5f, .0f });
     linksMenu->setContentSize({ 80, 20 });
@@ -169,15 +127,8 @@ bool AboutBEPopup::init() {
         CCSprite::createWithSpriteFrameName("geode.loader/github.png"),
         this, menu_selector(AboutBEPopup::onDevLink)
     );
-    ghBtn->setUserObject(CCString::create("https://github.com/HJfod/BetterEdit"));
+    ghBtn->setUserObject(CCString::create("https://github.com/8roh/geostudio"));
     linksMenu->addChild(ghBtn);
-
-    auto dcBtn = CCMenuItemSpriteExtra::create(
-        CCSprite::createWithSpriteFrameName("gj_discordIcon_001.png"),
-        this, menu_selector(AboutBEPopup::onDevLink)
-    );
-    dcBtn->setUserObject(CCString::create("https://discord.gg/8ADhXvxjZG"));
-    linksMenu->addChild(dcBtn);
 
     linksMenu->setLayout(RowLayout::create());
     m_mainLayer->addChildAtPosition(linksMenu, Anchor::Bottom, ccp(0, 7));
@@ -189,53 +140,20 @@ bool AboutBEPopup::init() {
     optionsBtn->setID("settings"_spr);
     m_buttonMenu->addChildAtPosition(optionsBtn, Anchor::TopRight, ccp(-3, -3));
 
-    auto devModeSpr = CCSprite::createWithSpriteFrameName("GJ_starBtnMod_001.png");
-    devModeSpr->setVisible(Mod::get()->template getSavedValue<bool>("developer-mode"));
-    auto devModeBtn = CCMenuItemSpriteExtra::create(
-        devModeSpr, this, menu_selector(AboutBEPopup::onDevMode)
-    );
-    devModeBtn->setID("dev-mode"_spr);
-    m_buttonMenu->addChildAtPosition(devModeBtn, Anchor::BottomRight, ccp(-3, 3));
-
     return true;
-}
-
-void AboutBEPopup::onClose(CCObject* sender) {
-    PopupWithCorners::onClose(sender);
-}
-
-void AboutBEPopup::onSupport(CCObject*) {
-    createQuickPopup(
-        "Support BetterEdit",
-        "The <cp>Supporter Perks</c> for BetterEdit are <co>about to be "
-        "discontinued</c> as my financial situation has gotten better and "
-        "<cj>I don't want to paywall features</c>. If you still want to support the mod "
-        "and donate a thank you, feel free to do so, but be aware that the only "
-        "perk I can offer is your name in the Supporters List!",
-        "OK", "Activate Existing License",
-        380,
-        [](auto, bool btn2) {
-            if (btn2) {
-                ActivateLicensePopup::tryShowIfLoggedIn();
-            }
-        }
-    );
-}
-void AboutBEPopup::onSupporters(CCObject*) {
-    pro::SupportersPopup::create()->show();
 }
 
 void AboutBEPopup::onSuggestFeature(CCObject*) {
     createQuickPopup(
         "Suggest a Feature",
-        "If you have an idea for a new BetterEdit feature, please open an "
-        "Issue on the <cy>Github</c> with the <cp>Suggestion</c> label!\n\n"
+        "If you have an idea for a new Geostudio feature, please open an "
+        "Issue on the <cy>Github</c>!\n\n"
         "Note that you need a <cb>Github Account</c> to post Issues.",
         "Cancel", "Open Github",
         340.f,
         [](auto, bool btn2) {
             if (btn2) {
-                web::openLinkInBrowser("https://github.com/HJfod/BetterEdit/issues/new/choose");
+                web::openLinkInBrowser("https://github.com/8roh/geostudio/issues/new");
             }
         }
     );
@@ -244,14 +162,14 @@ void AboutBEPopup::onSuggestFeature(CCObject*) {
 void AboutBEPopup::onReportBug(CCObject*) {
     createQuickPopup(
         "Report a Bug",
-        "If you have encountered a bug with BetterEdit, please open an "
+        "If you have encountered a bug with Geostudio, please open an "
         "Issue on the <cy>Github</c>!\n\n"
         "Note that you need a <cb>Github Account</c> to post Issues.",
         "Cancel", "Open Github",
         340.f,
         [](auto, bool btn2) {
             if (btn2) {
-                web::openLinkInBrowser("https://github.com/HJfod/BetterEdit/issues/new/choose");
+                web::openLinkInBrowser("https://github.com/8roh/geostudio/issues/new");
             }
         }
     );
@@ -261,36 +179,7 @@ void AboutBEPopup::onChangelog(CCObject*) {
     ChangelogPopup::create()->show();
 }
 void AboutBEPopup::onSettings(CCObject*) {
-    openSettingsPopup(Mod::get());
-}
-void AboutBEPopup::onDevMode(CCObject*) {
-    if (Mod::get()->template getSavedValue<bool>("developer-mode")) {
-        createQuickPopup(
-            "Disable Developer Mode",
-            "Are you sure you want to <cy>disable developer mode</c>?",
-            "Cancel", "Disable",
-            [](auto, bool btn2) {
-                if (btn2) {
-                    Mod::get()->setSavedValue("developer-mode", false);
-                }
-            }
-        );
-    }
-    else {
-        createQuickPopup(
-            "Enable Developer Mode",
-            "Are you sure you want to <cg>enable developer mode</c>?\n"
-            "<cr>WARNING:</c> Developer mode gives access to features that may be "
-            "<co>unstable</c> and <co>unfinished</c>. <cr>The game may crash</c>; "
-            "be sure to take regular backups of your levels!",
-            "Cancel", "Enable",
-            [](auto, bool btn2) {
-                if (btn2) {
-                    Mod::get()->setSavedValue("developer-mode", true);
-                }
-            }
-        );
-    }
+    tinker::ui::SettingsPopup::create(false)->show();
 }
 void AboutBEPopup::onSpecialThanks(CCObject*) {
     SpecialThanksPopup::create()->show();
@@ -315,7 +204,7 @@ bool SpecialThanksPopup::init() {
         return false;
 
     auto specialThanks = 
-        "## Donators <3\n\n"
+        "## Donators of BetterEdit <3\n\n"
         " * <cp>Alphalaneous</c>\n"
         " * <cg>KontrollFreek</c>\n"
         " * <cp>Aikoyori</c>\n"
@@ -331,6 +220,10 @@ bool SpecialThanksPopup::init() {
         " * <cl>Brittank88</c>\n"
         " * <co>Alphalaneous</c>\n"
         " * <cl>The Bearodactyl</c>\n"
+        "## Tinker <3\n\n"
+        " * <cp>Alphalaneous</c>\n"
+        " * <cg>StarryDawn72</c>\n"
+        " * <cp>TerminumGD</c>\n"
         "## Other thanks <3\n\n"
         " * <cr>TWICE - Scientist MV</c> & <cr>TWICE - What is Love? MV</c>\n"
         " * <cy>RobTop</c>\n"

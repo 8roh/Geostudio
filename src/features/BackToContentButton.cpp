@@ -16,7 +16,8 @@ class $modify(ScrollBackLayer, EditorPauseLayer) {
         if (!EditorPauseLayer::init(lel))
             return false;
 
-        auto menu = this->getChildByID("small-actions-menu");
+        auto menu = this->getChildByID("top-menu");
+        if (!menu) return true;
         
         auto resetScrollSpr = ButtonSprite::create(
             "Reset\nScroll", 30, 0, .4f, true,
@@ -27,7 +28,7 @@ class $modify(ScrollBackLayer, EditorPauseLayer) {
             resetScrollSpr, this, menu_selector(ScrollBackLayer::onResetScroll)
         );
         farFromContentBtn->setID("far-from-content-button"_spr);
-        menu->insertBefore(farFromContentBtn, nullptr);
+        menu->addChild(farFromContentBtn);
 
         menu->updateLayout();
         

@@ -1,4 +1,4 @@
-name: Build Geode Mod
+name: Build
 
 on:
   workflow_dispatch:
@@ -7,54 +7,27 @@ on:
       - "**"
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-        - name: Windows
-          os: windows-latest
-
-        - name: Android32
-          os: ubuntu-latest
-          target: Android32
-
-        - name: Android64
-          os: ubuntu-latest
-          target: Android64
-
-        - name: macOS
-          os: macos-latest
-
-        - name: iOS
-          os: macos-latest
-          target: iOS
-
-    name: ${{ matrix.config.name }}
-    runs-on: ${{ matrix.config.os }}
-
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: clang++ -std=c++23 -O2 tests/core.cpp -o core && ./core
+      - run: clang++ -std=c++23 -O2 tests/gaps.cpp -o gaps && ./gaps
 
+  build:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
+        id: build
         with:
-          # sdk: nightly
           bindings: geode-sdk/bindings
           bindings-ref: main
-          combine: true
-          target: ${{ matrix.config.target }}
-  
-  package:
-    name: Package builds
-    runs-on: ubuntu-latest
-    needs: ['build']
-
-    steps:
-      - uses: geode-sdk/build-geode-mod/combine@main
-        id: build
-
+          combine: false
       - uses: actions/upload-artifact@v4
         with:
-          name: Build Output
+          name: Geostudio
           path: ${{ steps.build.outputs.build-output }}

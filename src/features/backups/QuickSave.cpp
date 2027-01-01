@@ -1,75 +1,83 @@
 #include "QuickSave.hpp"
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/GManager.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/binding/LocalLevelManager.hpp>
 #include <Geode/binding/FLAlertLayer.hpp>
-#include <cvolton.level-id-api/include/EditorIDs.hpp>
-#include <hjfod.gmd-api/include/GMD.hpp>
+#include <cvolton.level-id-api/EditorIDs.hpp>
+#include <utils/GMD.hpp>
 #include <utils/HolyUB.hpp>
 #include <utils/Editor.hpp>
+#include <utils/Path.hpp>
 
 using namespace geode::prelude;
 
 static std::filesystem::path getQuickSaveDir() {
-    return Mod::get()->getSaveDir() / "quicksave";
+    return be::stdPath(Mod::get()->getSaveDir()) / "quicksave";
 }
 
 // Autosave is stored separately, as if you press Exit without saving in the 
 // editor then that should discard autosaves too, but not quicksaves
 static std::filesystem::path getAutoSaveDir() {
-    return Mod::get()->getSaveDir() / "autosave";
+    return be::stdPath(Mod::get()->getSaveDir()) / "autosave";
 }
 
 static bool CREATING_AUTO_SAVE = false;
 void createAutoSave(LevelEditorLayer* lel) {
     CREATING_AUTO_SAVE = true;
-    fakeEditorPauseLayer(lel)->saveLevel();
+    lel->saveLevel();
     CREATING_AUTO_SAVE = false;
 }
 
 static bool SKIP_NEXT_LLM_SAVE = false;
 class $modify(GManager) {
 	$override
-	void save() {
+	bool save(bool async) {
         auto isLLM = static_cast<LocalLevelManager*>(static_cast<GManager*>(this)) == LocalLevelManager::get();
 		if (isLLM && SKIP_NEXT_LLM_SAVE) {
             SKIP_NEXT_LLM_SAVE = false;
-            return;
+            return true;
 		}
-        GManager::save();
+        auto saved = GManager::save(async);
         // If we have succesfully saved local levels, we can delete the temp quick save directory
-        if (isLLM) {
+        // One that runs in the background is not done yet
+        if (isLLM && saved && !async) {
             std::error_code ec;
             std::filesystem::remove_all(getQuickSaveDir(), ec);
             std::filesystem::remove_all(getAutoSaveDir(), ec);
         }
+        return saved;
 	}
 };
-class $modify(EditorPauseLayer) {
+class $modify(LevelEditorLayer) {
     $override
-    void saveLevel() {
+    bool saveLevel() {
         // If quicksaving is disabled, save normally
         // In any case we need to still run the rest of `saveLevel` to have GD 
         // update the level state but for quicksave we just skip the function 
         // saving CCLocalLevels 
         SKIP_NEXT_LLM_SAVE = Mod::get()->template getSettingValue<bool>("quick-save") || CREATING_AUTO_SAVE;
-        EditorPauseLayer::saveLevel();
+        auto saved = LevelEditorLayer::saveLevel();
+        // Never skip one that has nothing to do with this
+        SKIP_NEXT_LLM_SAVE = false;
 
         auto dir = CREATING_AUTO_SAVE ? getAutoSaveDir() : getQuickSaveDir();
         CREATING_AUTO_SAVE = false;
 
         // Save to individual file regardless as a backup if saving crashes
-        (void)file::createDirectoryAll(dir);
-        auto res = gmd::exportLevelAsGmd(
-            m_editorLayer->m_level,
-            dir / fmt::format("{}.gmd", EditorIDs::getID(m_editorLayer->m_level))
+        (void)file::createDirectoryAll(be::utf8(dir));
+        auto res = be::gmd::save(
+            m_level,
+            dir / fmt::format("{}.gmd", EditorIDs::getID(m_level))
         );
         if (!res) {
-            log::error("Unable to save level '{}': {}", m_editorLayer->m_level->m_levelName, res.unwrapErr());
+            log::error("Unable to save level '{}': {}", m_level->m_levelName, res.unwrapErr());
         }
+        return saved;
     }
-
+};
+class $modify(EditorPauseLayer) {
     $override
     void FLAlert_Clicked(FLAlertLayer* fl, bool btn2) {
         if (be::isViewOnlyEditor(m_editorLayer)) {
@@ -128,8 +136,9 @@ class $modify(MenuLayer) {
     }
 
     static void restoreCrashData(std::filesystem::path const& path) {
-        for (auto file : file::readDirectory(path).unwrapOrDefault()) {
-            auto data = gmd::importGmdAsLevel(file);
+        for (auto const& entry : file::readDirectory(be::utf8(path)).unwrapOrDefault()) {
+            auto const file = be::stdPath(entry);
+            auto data = be::gmd::load(file);
             if (!data) continue;
             auto imported = *data;
 

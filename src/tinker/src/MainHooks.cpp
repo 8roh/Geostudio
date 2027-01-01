@@ -1,0 +1,503 @@
+#include "MainHooks.hpp"
+#include <Geode/ui/GeodeUI.hpp>
+#include "nodes/ShadowLabel.hpp"
+#include "module/ModuleRegistry.hpp"
+#include "modules/UIScaling.hpp"
+#include "Events.hpp"
+#include <alphalaneous.editortab_api/API.hpp>
+#include "UIScaling.hpp"
+#include "settings/SettingsPopup.hpp"
+#include "utils/Settings.hpp"
+#include "utils/Timestamp.hpp"
+#include "utils/next-free/NextFreeProvider.hpp"
+#include "utils/UI.hpp"
+#include "utils/Mod.hpp"
+#include "utils/HijackCallback.hpp"
+#include <alphalaneous.alphas_geode_utils/ObjectModify.hpp>
+#include "nodes/TemporaryAlert.hpp"
+
+using namespace geode::prelude;
+
+bool MainLevelEditorLayer::init(GJGameLevel* level, bool noUI) {
+    auto fields = m_fields.self();
+    auto timestamp = Timestamp("LevelEditorLayer::init");
+
+    NextFreeProvider::get()->setEditorLayer(this);
+
+    for (const auto& [k, v] : ModuleRegistry::get()->m_modules) {
+        auto& data = ModuleRegistry::get()->getData(k);
+        if (!data.isGlobal()) {
+            fields->m_modules[k] = v();
+        }
+    }
+
+    if (!LevelEditorLayer::init(level, noUI)) return false;
+
+    return true;
+}
+
+bool MainLevelEditorLayer::saveLevel() {
+    LevelSavedEvent().send();
+    return LevelEditorLayer::saveLevel();
+}
+
+StringMap<std::unique_ptr<ModuleBase>>* MainLevelEditorLayer::getModules() {
+    return &m_fields->m_modules;
+}
+
+void MainLevelEditorLayer::forEachModule(geode::Function<void(ModuleBase*)> moduleCallback) {
+    if (!moduleCallback) return;
+    for (auto& [k, v] : *getModules()) {
+        auto& data = ModuleRegistry::get()->getData(k);
+        if (data.moduleEnabled()) {
+            moduleCallback(v.get());
+        }
+    }
+}
+
+MainLevelEditorLayer* MainLevelEditorLayer::get() {
+    return static_cast<MainLevelEditorLayer*>(LevelEditorLayer::get());
+}
+
+EditorUI* MainEditorUI::s_editorUI = nullptr;
+
+MainEditorUI::Fields::~Fields() {
+    s_editorUI = nullptr;
+    for (auto& [k, v] : ModuleRegistry::get()->m_data) {
+        if (v.isGlobal()) continue;
+        for (auto hook : v.getHooks()) {
+            (void) hook->disable();
+        }
+    }
+    EditorExitEvent().send();
+};
+
+bool MainEditorUI::init(LevelEditorLayer* editorLayer) {
+    auto fields = m_fields.self();
+    s_editorUI = this;
+    auto timestamp = Timestamp("EditorUI::init");
+
+    if (!EditorUI::init(editorLayer)) return false;
+
+    auto modules = static_cast<MainLevelEditorLayer*>(editorLayer)->getModules();
+
+    for (const auto& [k, v] : *modules) {
+        auto& data = ModuleRegistry::get()->getData(k);
+        if (!data.moduleEnabled()) continue;
+        
+        data.onEditor();
+    }
+    for (const auto& [k, v] : ModuleRegistry::get()->m_modules) {
+        auto& data = ModuleRegistry::get()->getData(k);
+        if (!data.isGlobal() || !data.moduleEnabled()) continue;
+        
+        data.onEditor();
+    }
+
+    EditorEnterEvent().send(this);
+    updateButtons();
+
+    addEventListener(UpdateObjectLabel(), [this] () {
+        float scale = UIScaling::getScale();
+        float x = std::max(tinker::utils::ui::getFurthestLeft(m_objectInfoLabel, 150.f * scale), UIScaling::getSafeOffset().x);
+        float offset = 10.f * scale;
+        m_objectInfoLabel->setPositionX(x + offset);
+    });
+
+    editorLayer->schedule(schedule_selector(MainLevelEditorLayer::mainUpdate), 1.f / 60.f);
+
+    runAction(CallFuncExt::create([this, editorLayer] {
+        m_toolbarHeight = tinker::utils::ui::getToolbarHeight(false);
+        EditorZoomEvent().send(editorLayer->m_objectLayer->getScale());
+    }));
+
+    if (tinker::utils::settings::get<bool, "RedesignedEditTab-enabled">()) {
+        tinker::ui::TemporaryAlert::dismissAlert("new-betteredit-tab");
+    }
+
+    auto editTabAlert = tinker::ui::TemporaryAlert::create([] {
+            Mod::get()->setSettingValue("RedesignedEditTab-enabled", true);
+        }, 
+        "new-betteredit-tab", 
+        "Prefer BetterEdit's Move Menu?", 
+        "Try it!", 
+        "No Thanks", 
+        "Switched to the BetterEdit style Move Menu!", 
+        "You can always enable it in the Geostudio settings\nif you change your mind!"
+    );
+    editTabAlert->setAnchorPoint({0.5f, 0.f});
+
+    addChild(editTabAlert);
+
+    auto editMode = alpha::editor_tabs::getMode(alpha::editor_tabs::Edit);
+    if (editMode) {
+        auto editTab = editMode->getTab("edit");
+        if (editTab) {
+            addEventListener(alpha::editor_tabs::Tab::SwitchTabEvent(), [editTab, editTabAlert] (alpha::editor_tabs::Tab* tab, bool show) {
+                editTabAlert->setVisible(show && tab == editTab);
+            });
+
+            addEventListener(ShowUIEvent(), [editTab, editTabAlert] (bool show) {
+                editTabAlert->setVisible(show && alpha::editor_tabs::getCurrentTab() == editTab);
+            });
+        }
+    }
+
+    editTabAlert->addEventListener(UIScaleUpdated(), [this, editTabAlert] (float scale, bool scaleToolbars) {
+        editTabAlert->setScale(UIScaling::getToolbarScale() * 0.9f);
+        editTabAlert->setPosition({getContentWidth() / 2.f, tinker::utils::ui::getToolbarHeight() + 5.f});
+    });
+
+
+
+    /*auto mirror = alpha::ui::MirrorNode::create(this);
+    mirror->showOriginal(false);
+    mirror->setPosition(m_editorLayer->getContentSize() / 2.f);
+    mirror->setZOrder(100);
+    m_editorLayer->addChild(mirror);*/
+
+    return true;
+}
+
+/*#include <Geode/modify/CCNode.hpp>
+
+class $modify(CCNode) {
+
+    bool isVisible() {
+        if (typeinfo_cast<EditorUI*>(this)) return true;
+        return CCNode::isVisible();
+    }
+};*/
+
+void MainEditorUI::showUI(bool show) {
+    EditorUI::showUI(show);
+
+    ShowUIEvent().send(show);
+    updateLayouts();
+    // to force delayed updates
+    runAction(CallFuncExt::create([this] {
+        updateLayouts();
+    }));
+    UpdateObjectLabel().send();
+}
+
+void MainEditorUI::updateFor(geode::ZStringView id) {
+    auto node = getChildByID(id);
+    if (node) {
+        std::unordered_map<CCMenuItemSpriteExtra*, float> scales{};
+        for (auto child : node->getChildrenExt()) {
+            auto item = typeinfo_cast<CCMenuItemSpriteExtra*>(child);
+            if (!item) continue;
+
+            scales[item] = item->getScale();
+            item->setScale(item->m_baseScale);
+        }
+
+        node->updateLayout();
+
+        for (const auto& [k, v] : scales) {
+            k->setScale(v);
+        }
+    }
+}
+
+void MainEditorUI::updateLayouts() {
+    updateFor("zoom-menu");
+    updateFor("undo-menu");    
+    updateFor("playback-menu");    
+    updateFor("playtest-menu");    
+    updateFor("editor-buttons-menu");    
+    updateFor("settings-menu");    
+}
+
+void MainEditorUI::updateObjectInfoLabel() {
+    EditorUI::updateObjectInfoLabel();
+    UpdateObjectLabel().send();
+}
+
+void MainLevelEditorLayer::mainUpdate(float dt) {
+    auto editor = MainEditorUI::get();
+    auto fields = editor->m_fields.self();
+
+    editor->checkObjectPlacement(fields);
+    editor->checkPlatformerState(fields);
+    editor->checkModifierState(fields);
+    editor->checkEditorPosition(fields);
+    editor->checkActiveObjectCount(fields);
+}
+
+void MainEditorUI::checkPlatformerState(MainEditorUI::Fields* fields) {
+    bool wasPlatformer = fields->m_wasPlatformer;
+    bool isPlatformer = m_editorLayer->m_levelSettings->m_platformerMode;
+
+    if (wasPlatformer != isPlatformer) {
+        LevelTypeChangedEvent().send(isPlatformer);
+    }
+
+    fields->m_wasPlatformer = isPlatformer;
+}
+
+void MainEditorUI::checkObjectPlacement(MainEditorUI::Fields* fields) {
+    int last = fields->m_lastObjectCount;
+    int cur = m_editorLayer->m_objectCount;
+
+    if (last != cur) {
+        ObjectChangeEvent().send(m_editorLayer->getLastObjectX());
+    }
+
+    fields->m_lastObjectCount = cur;
+}
+
+void MainEditorUI::checkEditorPosition(MainEditorUI::Fields* fields) {
+    auto last = fields->m_lastPosition;
+    auto cur = m_editorLayer->m_objectLayer->getPosition();
+
+    if (last != cur) {
+        EditorMoveEvent().send(cur);
+    }
+
+    fields->m_lastPosition = cur;
+}
+
+void MainEditorUI::checkModifierState(MainEditorUI::Fields* fields) {
+    auto dispatcher = CCKeyboardDispatcher::get();
+
+    KeyboardModifier mods{};
+
+    if (dispatcher->getShiftKeyPressed()) mods |= KeyboardModifier::Shift;
+    if (dispatcher->getControlKeyPressed()) mods |= KeyboardModifier::Control;
+    if (dispatcher->getAltKeyPressed()) mods |= KeyboardModifier::Alt;
+
+    if (fields->m_lastModifier != mods) {
+        ModifierEvent().send(mods, fields->m_lastModifier);
+    }
+
+    fields->m_lastModifier = mods;
+}
+
+void MainEditorUI::checkActiveObjectCount(MainEditorUI::Fields* fields) {
+    auto last = fields->m_lastActiveObjectCount;
+    auto cur = m_editorLayer->m_activeObjectsCount;
+
+    if (last != cur) {
+        ActiveObjectsChangedEvent().send(cur);
+    }
+
+    fields->m_lastActiveObjectCount = cur;
+}
+
+void MainEditorUI::updateButtons() {
+    auto toolbarHeight = m_toolbarHeight;
+    m_toolbarHeight = tinker::utils::ui::getToolbarHeight(false);
+    EditorUI::updateButtons();
+    m_toolbarHeight = toolbarHeight;
+    UpdateButtonsEvent().send();
+    UpdateObjectLabel().send();
+}
+
+void MainEditorUI::deactivateScaleControl() {
+    for (auto child : m_scaleControl->getChildrenExt()) {
+        if (auto textInput = typeinfo_cast<geode::TextInput*>(child)) {
+            textInput->unfocus();
+        }
+    }
+    EditorUI::deactivateScaleControl();
+}
+
+void MainEditorUI::enableButton_(CreateMenuItem* button) {
+    auto sprite = static_cast<ButtonSprite*>(button->getNormalImage());
+    if (sprite->m_subBGSprite) {
+        sprite->m_subBGSprite->setColor({255, 255, 255});
+    }
+    else if (sprite->m_BGSprite) {
+        sprite->m_BGSprite->setColor({255, 255, 255});
+    }
+
+    if (button->m_objectID < 0) return;
+
+    auto object = static_cast<EffectGameObject*>(sprite->m_subSprite);
+    if (object->m_classType == GameObjectClassType::Effect && object->isColorObject() && object->m_shouldPreview) {
+        object->setObjectColor({200, 200, 255});
+    }
+    else {
+        auto objectID = object->m_objectID;
+        if (objectID == 918 || objectID == 919 || (objectID != 1584 && objectID != 2012) && object->getMainColorMode() != 1010) {
+            object->setObjectColor({255, 255, 255});
+        }
+        else {
+            object->setObjectColor({0, 0, 0});
+        }
+    }
+    object->setChildColor({200, 200, 255});
+}
+
+void MainEditorUI::disableButton_(CreateMenuItem* button) {
+    auto sprite = static_cast<ButtonSprite*>(button->getNormalImage());
+    if (sprite->m_subBGSprite) {
+        sprite->m_subBGSprite->setColor({127, 127, 127});
+    }
+
+    else if (sprite->m_BGSprite) {
+        sprite->m_BGSprite->setColor({127, 127, 127});
+    }
+    if (button->m_objectID < 0) return;
+
+    auto object = static_cast<EffectGameObject*>(sprite->m_subSprite);
+    if (object->m_classType == GameObjectClassType::Effect && object->isColorObject() && object->m_shouldPreview) {
+        object->setObjectColor({100, 100, 127});
+    }
+    else {
+        object->setObjectColor({127, 127, 127});
+    }
+    object->setChildColor({100, 100, 127});
+}
+
+void MainEditorUI::updateCreateMenu(bool selectTab) {
+    if (m_selectedObjectIndex == 749) {
+        m_selectedObjectIndex = 0;
+    }
+
+    EditorUI::updateCreateMenu(selectTab);
+}
+
+void MainEditorUI::updateZoom(float zoom, cocos2d::CCPoint p1) {
+    EditorUI::updateZoom(zoom, p1);
+    EditorZoomEvent().send(zoom);
+}
+
+void MainEditorUI::moveObject(GameObject* object, cocos2d::CCPoint offset) {
+    EditorUI::moveObject(object, offset);
+    auto fields = m_fields.self();
+    if (fields->m_moveEventLocked) return;
+    ObjectMovedEvent().send();
+
+    fields->m_moveEventLocked = true;
+    runAction(CallFuncExt::create([fields] {
+        fields->m_moveEventLocked = false;
+    }));
+}
+
+MainEditorUI* MainEditorUI::get() {
+    return static_cast<MainEditorUI*>(s_editorUI);
+}
+
+bool MainSetGroupIDLayer::init(GameObject* obj, cocos2d::CCArray* objs) {
+    if (!SetGroupIDLayer::init(obj, objs)) return false;
+
+    SetGroupIDLayerOpenedEvent().send(this, obj, objs);
+
+    return true;
+}
+
+EditorPauseLayer* MainEditorPauseLayer::s_editorPauseLayer = nullptr;
+
+MainEditorPauseLayer::Fields::~Fields() {
+    s_editorPauseLayer = nullptr;
+    auto editorLayer = MainLevelEditorLayer::get();
+    if (editorLayer) {
+        if (!m_wasIgnored) {
+            EditorUnpausedEvent().send();
+        }
+    }
+}
+
+EditorPauseLayer* MainEditorPauseLayer::get() {
+    return s_editorPauseLayer;
+}
+
+bool MainEditorPauseLayer::init(LevelEditorLayer* layer) {
+    if (!EditorPauseLayer::init(layer)) return false;
+    auto fields = m_fields.self();
+
+    if (getUserFlag("ignore"_spr) || !EditorUI::get()) {
+        fields->m_wasIgnored = true;
+        return true;
+    }
+
+    s_editorPauseLayer = this;
+    EditorPausedEvent().send(this);
+
+    auto settingsMenu = getChildByID("settings-menu");
+    if (!settingsMenu) return true;
+
+    auto bg = NineSlice::create("GJ_button_05.png");
+    bg->setContentSize({82.f, 26.f});
+    bg->setLayout(SimpleRowLayout::create()
+        ->setGap(4.f)
+        ->setMainAxisScaling(AxisScaling::Scale)
+        ->setCrossAxisScaling(AxisScaling::Scale)
+        ->setPadding({8.f, 4.f, 8.f, 6.f})
+    );
+
+    auto label = Label::create("Geostudio", "bigFont.fnt");
+    label->setLimitLabelWidth(56.f, 0.5f, 0.01f);
+    bg->addChild(label);
+
+    auto icon = CCSprite::createWithSpriteFrameName("particle_196_001.png");
+    bg->addChild(icon);
+
+    bg->updateLayout();
+
+    icon->setPositionY(icon->getPositionY() - 1.f);
+
+    auto tinkerBtn = CCMenuItemExt::createSpriteExtra(bg, [] (auto sender) {
+        tinker::ui::SettingsPopup::create(false)->show();
+    });
+    tinkerBtn->setZOrder(1000);
+    tinkerBtn->setID("tinker-settings"_spr);
+
+    settingsMenu->addChild(tinkerBtn);
+
+    settingsMenu->updateLayout();
+
+    auto versionLabel = tinker::ui::ShadowLabel::create(fmt::format("Geostudio: {}", Mod::get()->getVersion().toVString()), "chatFont.fnt");
+    versionLabel->setAnchorPoint({1.f, 0.f});
+    versionLabel->setOpacity(125);
+    versionLabel->setScale(0.4f);
+    versionLabel->setID("version-label"_spr);
+
+    auto winSize = CCDirector::get()->getWinSize();
+    versionLabel->setPosition(CCPoint{winSize.width - 5.f, 5.f} - UIScaling::getSafeOffsetPause());
+
+    addChild(versionLabel);
+
+    return true;
+}
+
+$on_game(ModsLoaded) {
+    if (!tinker::utils::mod::shouldLoadTinker()) return;
+
+    static std::vector<std::shared_ptr<ModuleBase>> modules{};
+    for (auto& [k, v] : ModuleRegistry::get()->m_modules) {
+        auto& data = ModuleRegistry::get()->getData(k);
+        if (data.isGlobal()) {
+            modules.push_back(v());
+        }
+    }
+}
+
+$on_mod(Loaded) {
+    UIScaleUpdated().listen([] (float scale, bool scaleToolbars) {
+        tinker::api::ui_scaling::UIScaleUpdated().send(scale, scaleToolbars);
+    }).leak();
+
+    PauseUIScaleUpdated().listen([] (EditorPauseLayer* pauseLayer, float scale) {
+        tinker::api::ui_scaling::PauseUIScaleUpdated().send(scale);
+    }).leak();
+}
+
+bool FixCCTextInputNode::init(float width, float height, char const* placeholder, char const* textFont, int fontSize, char const* labelFont) {
+    auto fields = m_fields.self();
+
+    addOnEnterCallback([this, fields] {
+        if (m_delegate) return;
+        m_delegate = fields->m_delegate;
+    });
+
+    addOnExitCallback([this, fields] {
+        fields->m_delegate = m_delegate;
+        m_delegate = nullptr;
+    });
+
+    return CCTextInputNode::init(width, height, placeholder, textFont, fontSize, labelFont);
+}

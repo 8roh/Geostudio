@@ -1,16 +1,17 @@
 #include "Backup.hpp"
+#include <utils/Path.hpp>
 #include <Geode/loader/Dirs.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/JsonValidation.hpp>
-#include <hjfod.gmd-api/include/GMD.hpp>
-#include <cvolton.level-id-api/include/EditorIDs.hpp>
+#include <utils/GMD.hpp>
+#include <cvolton.level-id-api/EditorIDs.hpp>
 #include <matjson/stl_serialize.hpp>
 #include <fmt/chrono.h>
 
 // todo: list backups associated with deleted / lost levels
 
 std::filesystem::path getBackupsDir(GJGameLevel* level) {
-    return dirs::getSaveDir() / "betteredit-level-backups" / std::to_string(EditorIDs::getID(level));
+    return be::stdPath(dirs::getSaveDir()) / "betteredit-level-backups" / std::to_string(EditorIDs::getID(level));
 }
 
 struct BackupMetadata final {
@@ -79,17 +80,17 @@ Result<> Backup::preserveAutomated() {
         .createTime = m_createTime,
         .automated = false,
     };
-    GEODE_UNWRAP(file::writeToJson(m_directory / "meta.json", metadata).mapErr([](auto error) {
+    GEODE_UNWRAP(file::writeToJson(be::utf8(m_directory / "meta.json"), metadata).mapErr([](auto error) {
         return fmt::format("Unable to save metadata: {}", error);
     }));
     return Ok();
 }
 
 Result<std::shared_ptr<Backup>> Backup::load(std::filesystem::path const& dir, GJGameLevel* forLevel) {
-    GEODE_UNWRAP_INTO(auto level, gmd::importGmdAsLevel(dir / "level.gmd").mapErr([](auto error) {
+    GEODE_UNWRAP_INTO(auto level, be::gmd::load(dir / "level.gmd").mapErr([](auto error) {
         return fmt::format("Unable to read level file: {}", error);
     }));
-    auto meta = file::readFromJson<BackupMetadata>(dir / "meta.json").unwrapOrDefault();
+    auto meta = file::readFromJson<BackupMetadata>(be::utf8(dir / "meta.json")).unwrapOrDefault();
 
     auto backup = std::make_shared<Backup>();
     backup->m_level = level;
@@ -101,7 +102,8 @@ Result<std::shared_ptr<Backup>> Backup::load(std::filesystem::path const& dir, G
 }
 std::vector<std::shared_ptr<Backup>> Backup::load(GJGameLevel* level) {
     std::vector<std::shared_ptr<Backup>> res;
-    for (auto folder : file::readDirectory(getBackupsDir(level)).unwrapOrDefault()) {
+    for (auto const& entry : file::readDirectory(be::utf8(getBackupsDir(level))).unwrapOrDefault()) {
+        auto const folder = be::stdPath(entry);
         if (!std::filesystem::is_directory(folder)) {
             continue;
         }
@@ -131,11 +133,11 @@ Result<> Backup::create(GJGameLevel* level, bool automated) {
         return Err("Level was already backed up less than a minute ago");
     }
 
-    GEODE_UNWRAP(file::createDirectoryAll(dir).mapErr([](auto error) {
+    GEODE_UNWRAP(file::createDirectoryAll(be::utf8(dir)).mapErr([](auto error) {
         return fmt::format("Failed to create directory: {}", error);
     }));
 
-    GEODE_UNWRAP(gmd::exportLevelAsGmd(level, dir / "level.gmd").mapErr([](auto error) {
+    GEODE_UNWRAP(be::gmd::save(level, dir / "level.gmd").mapErr([](auto error) {
         return fmt::format("Unable to save level: {}", error);
     }));
 
@@ -143,7 +145,7 @@ Result<> Backup::create(GJGameLevel* level, bool automated) {
         .createTime = time,
         .automated = automated,
     };
-    GEODE_UNWRAP(file::writeToJson(dir / "meta.json", metadata).mapErr([](auto error) {
+    GEODE_UNWRAP(file::writeToJson(be::utf8(dir / "meta.json"), metadata).mapErr([](auto error) {
         return fmt::format("Unable to save metadata: {}", error);
     }));
 
@@ -151,7 +153,8 @@ Result<> Backup::create(GJGameLevel* level, bool automated) {
 }
 Result<> Backup::cleanAutomated(GJGameLevel* level) {
     std::vector<std::shared_ptr<Backup>> automated;
-    for (auto folder : file::readDirectory(getBackupsDir(level)).unwrapOrDefault()) {
+    for (auto const& entry : file::readDirectory(be::utf8(getBackupsDir(level))).unwrapOrDefault()) {
+        auto const folder = be::stdPath(entry);
         if (!std::filesystem::is_directory(folder)) {
             continue;
         }

@@ -8,7 +8,6 @@
 #include <Geode/ui/Notification.hpp>
 #include <utils/Editor.hpp>
 #include <utils/HolyUB.hpp>
-#include "GridScaling.hpp"
 #include <features/GroupSummaryPopup.hpp>
 
 using namespace geode::prelude;
@@ -73,12 +72,6 @@ struct $modify(EditorUI) {
             this->onPasteColor(nullptr);
         });
 
-        this->defineKeybind("keybind-enlarge-grid-size", [this]() {
-            incrementGridSize(this);
-        });
-        this->defineKeybind("keybind-ensmallen-grid-size", [this]() {
-            decrementGridSize(this);
-        });
 
         this->defineKeybind("keybind-save-level", [this]() {
             // Prevent spamming Ctrl + S
@@ -92,7 +85,7 @@ struct $modify(EditorUI) {
             if (m_editorLayer->m_playbackMode != PlaybackMode::Not) {
                 this->onStopPlaytest(nullptr);
             }
-            fakeEditorPauseLayer(m_editorLayer)->saveLevel();
+            m_editorLayer->saveLevel();
             Notification::create("Level saved", NotificationIcon::Success)->show();
         });
         this->defineKeybind("keybind-pause-resume-playtest", [this]() {
@@ -104,25 +97,25 @@ struct $modify(EditorUI) {
         });
 
         this->defineKeybind("keybind-build-helper", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onBuildHelper(nullptr);
+            this->dynamicGroupUpdate(false);
         });
         this->defineKeybind("keybind-create-loop", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onCreateLoop(nullptr);
+            this->createLoop();
         });
         this->defineKeybind("keybind-align-x", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onAlignX(nullptr);
+            this->alignObjects(this->getSelectedObjects(), false);
         });
         this->defineKeybind("keybind-align-y", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onAlignY(nullptr);
+            this->alignObjects(this->getSelectedObjects(), true);
         });
         this->defineKeybind("keybind-select-all", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onSelectAll(nullptr);
+            this->selectAll();
         });
         this->defineKeybind("keybind-select-all-left", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onSelectAllLeft(nullptr);
+            this->selectAllWithDirection(true);
         });
         this->defineKeybind("keybind-select-all-right", [this]() {
-            fakeEditorPauseLayer(m_editorLayer)->onSelectAllRight(nullptr);
+            this->selectAllWithDirection(false);
         });
 
         this->defineKeybind("keybind-move-obj-half-left", [this] {

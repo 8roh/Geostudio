@@ -79,7 +79,7 @@ struct EditCommandExt {
 };
 
 //// Editor exit events - used for standardizing detecting when the editor is closed
-struct EditorExitEvent : public Event<EditorExitEvent, bool()> {};
+struct BEEditorExitEvent : public Event<BEEditorExitEvent, bool()> {};
 
 //// UI events - used for standard management of when the editor UI visibility is toggled
 struct UIShowEvent : public Event<UIShowEvent, bool(bool), EditorUI*> {

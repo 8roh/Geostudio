@@ -1,21 +1,22 @@
-# <c-11f917>B</c><c-12f534>e</c><c-13f348>t</c><c-14f155>t</c><c-14ef67>e</c><c-15ed76>r</c>Edit
+# <cp>Geostudio</c>
 
-The ultimate editor improvement mod. Adds a ton of <cp>utilities</c> and <cj>improvements</c> to the level editor, such as <cd>redesigned menus</c>, <cp>bug fixes</c>, <ca>keybinds</c>, and more!
+The editor with a <cp>drawing studio</c> in it. Press <cy>Ctrl+Shift+P</c> in the editor, draw something, and place it in your level as objects.
 
-## <cg>Features</c>
+## <cp>The Studio</c>
 
- * Better color selection menu
- * Better font selection menu
- * Better movement menu
- * View tab for quickly toggling on/off visuals
- * Scroll wheel improvements
- * Custom Grid sizes
- * Set offset for Group IDs in Next Free
- * Pinch to zoom on mobile
- * Custom UI scaling
- * Fully customizable editor keybinds
- * And lots, lots more!
+ * <cj>Pictures</c> from a file or the clipboard
+ * <cj>Vectors</c>: SVG files, shapes, curves, and text in every font of your computer
+ * <cj>Painting</c> with brushes, gradients and a magic eraser
+ * <cj>Layers</c> with opacity, glow and undo
+ * Turns pictures into smooth <cj>shapes</c> that stay sharp at any size
+ * Uses one color channel per opacity, not hundreds
 
-## <ca>Restoring Old Backups</c>
+## <cp>Also in it</c>
 
-Pre-2.206 versions of BetterEdit relied on the now-defunct BetterSave mod to create backups for levels. If you have backups from this time you'd like to restore, locate the old backups at `<GD Save Directory>/levels/<level-string-id>/backups`, and then move them to `<GD Save Directory>/betteredit-level-backups/<level-numeric-id>/backups`. The string ID (`<level-string-id>`) of a level is likely very close to its name except converted to kebab-case, and `<level-numeric-id>` can be seen in-game in the created levels list by enabling the `Show IDs in Search` option from the `Editor Level ID API` mod.
+ * <cg>Gap Tools</c>: what TPS a gap needs, and the tightest one that is possible
+ * Nearly everything from <cg>BetterEdit</c>: View tab, backups, auto save, keybinds and more
+ * Nearly everything from <cg>Tinker</c>: smooth scrolling, canvas rotation, live colors, gizmos and many fixes
+
+Every part can be turned off in the settings. It replaces BetterEdit, Tinker and 8ro's Editor Utils, so turn those off.
+
+Built on <cy>BetterEdit</c> by <cy>HJfod</c> and <cy>Tinker</c> by <cy>Alphalaneous</c>. Thank you!

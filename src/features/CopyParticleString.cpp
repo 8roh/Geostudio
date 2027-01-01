@@ -10,13 +10,9 @@ using namespace geode::prelude;
 
 class $modify(CopyParticleStringPopup, CreateParticlePopup) {
     $override
-    bool init(ParticleGameObject* obj, CCArray* objs, gd::string str) {
+    bool init(ParticleGameObject* obj, CCArray* objs, std::string str) {
         if (!CreateParticlePopup::init(obj, objs, str))
             return false;
-        
-        if (!Mod::get()->template getSavedValue<bool>("developer-mode")) {
-            return true;
-        }
         
         auto menu = CCMenu::create();
         menu->setID("side-menu"_spr);

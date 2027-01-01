@@ -1,69 +1,70 @@
-# <span style="display: flex; align-items: center; gap: .25em"><img src="logo.png" width="50"> BetterEdit</span>
+<img src="logo.png" width="110" align="left">
 
-> [!WARNING]
-> **BetterEdit is no longer being developed!** I have [retired from GD modding](https://hjfod.github.io/blog/so-long-and-thanks-for-all-the-fish.html). I'd recommend using alternatives like [Tinker](https://geode-sdk.org/mods/alphalaneous.tinker) instead. Thank you for the years of love and support <3
+# Geostudio
 
-<span>
-  <a href="LICENSE"><img alt="License Badge" src="https://img.shields.io/github/license/HJfod/BetterEdit?label=license&style=flat-square" /></a>
-  &ensp;&macr;&ensp;
-  <a href="https://github.com/HJfod/BetterEdit/issues"><img alt="GitHub Issues - Open" src="https://img.shields.io/github/issues/HJfod/BetterEdit?style=flat-square" /></a>
-  <a href="https://github.com/HJfod/BetterEdit/issues"><img alt="GitHub Issues - Closed" src="https://img.shields.io/github/issues-closed/HJfod/BetterEdit?style=flat-square" /></a>
-  &ensp;&macr;&ensp;
-  <a href="https://github.com/HJfod/BetterEdit/pulls"><img alt="GitHub Pull Requests - Open" src="https://img.shields.io/github/issues-pr/HJfod/BetterEdit?style=flat-square" /></a>
-  <a href="https://github.com/HJfod/BetterEdit/pulls"><img alt="GitHub Pull Requests - Closed" src="https://img.shields.io/github/issues-pr-closed/HJfod/BetterEdit?style=flat-square" /></a>
-  &ensp;&macr;&ensp;
-  <a href="https://github.com/HJfod/BetterEdit/actions/workflows/build.yml"><img alt="GitHub Actions Workflow Status" src="https://img.shields.io/github/actions/workflow/status/HJFod/BetterEdit/build.yml?style=flat-square" /></a>
-</span>
+The Geometry Dash editor with a drawing studio in it. Built on [BetterEdit](https://github.com/HJfod/BetterEdit) by HJfod and [Tinker](https://github.com/Alphalaneous/Tinker) by Alphalaneous, for **GD 2.2091** on Windows.
 
-<br>
+<br clear="left">
 
-A mod that makes the <a href="https://store.steampowered.com/app/322170/Geometry_Dash/">Geometry Dash</a> editor, well, <i>better</i>.
+![The Studio](docs/studio.png)
 
-## :rocket: Installation
+## The Studio
 
-You can install BetterEdit through [Geode](https://geode-sdk.org). After installing Geode, simply search for the mod on the in-game browser, and click install.
+Press **Ctrl+Shift+P** in the editor, or the pink button in its upper left corner. Draw something, press *Place in level*, and it is made of objects.
 
-**BetterEdit needs the following mods to also be installed:**
+- **Pictures**: PNG, JPG, WebP, GIF, BMP or JPEG XL from a file, or Ctrl+V from the clipboard
+- **Vectors**: SVG files, rectangles, ellipses, stars, polygons, lines, a pen with curves, and text in every font of your computer. They stay sharp at any size and can be changed later
+- **Painting**: brush and eraser with size, hardness, opacity and mirror, bucket, gradients, magic eraser for backgrounds, eyedropper
+- **Layers** of pixels or shapes with opacity, glow, lock, order, merging and names
+- **Adjusting**: brightness, contrast, saturation, hue, blur, posterize, invert, black and white
+- **Turn into shapes**: traces a picture into smooth shapes with sharp edges at any size (pixels usually need fewer objects)
+- **Placing**: shows the number of objects before you place them, in one color channel per opacity instead of hundreds, in a new group, all undone with one Ctrl+Z
+- The level stays visible behind the canvas, and the drawing is at exactly the place where its objects go
+- Undo for 60 steps, drawings can be saved as `.geostudio` files, and the last one is always kept
 
- * [NodeIDs](https://geode-sdk.org/mods/geode.node-ids)
- * [GMD API](https://geode-sdk.org/mods/hjfod.gmd-api)
- * [Level ID API](https://geode-sdk.org/mods/cvolton.level-id-api)
- * [Editor Tab API](https://geode-sdk.org/mods/alphalaneous.editortab_api)
+| Key | |
+| --- | --- |
+| V B E G D W I U O S L P T H | Move, brush, eraser, bucket, gradient, magic eraser, eyedropper, rectangle, ellipse, star, line, pen, text, hand |
+| Wheel, Space or middle mouse button | Zoom, look around |
+| Right click | Take the color below the mouse |
+| [ and ] | Smaller and bigger brush |
+| X | Swap the two colors |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S, Ctrl+O, Ctrl+V | Save, open, paste a picture |
+| Ctrl+J, Delete, arrows | Duplicate, delete, move by a pixel (Shift: 10) |
+| Ctrl+0 | Show all of the canvas |
 
-## :beetle: Bug reports & feature suggestions
+## Also in it
 
-You can use [Issues](https://github.com/HJfod/BetterEdit/issues) to report bugs and suggest new features! Click [here](https://github.com/HJfod/BetterEdit/issues/new/choose) to open up a new issue.
+- **Gap Tools** from 8ro's Editor Utils: measures the gap between objects, says from which TPS on it is possible, and builds the tightest one
+- **From BetterEdit**: View tab, color selection, group summary, trigger indicators, mixed values, auto save, quick save, backups, over 40 keybinds and more
+- **From Tinker**: over 60 modules, such as smooth scrolling and zooming to the cursor, canvas rotation, live colors, gizmos, reference images, grid controls, the redesigned edit tab, and many fixes of the editor
 
-Please use the correct templates for your issue - badly formatted issues will be closed.
+Every part can be turned off in the settings. Where both mods did the same thing, only the better one is in here.
 
-| Issue template name | What it's for |
-| ------------------- | ------------- |
-| Bug Report          | Reporting a bug with the mod, such as some feature not working as expected, some buttons being misplaced, etc. |
-| Crash Report        | Reporting a crash with the mod (i.e. when the game closes unexpectedly) |
-| Suggestion          | Suggesting a new feature to be added to the mod / changes to an existing feature |
+## Installing
 
-## :speech_balloon: Contact
+Take `8ro.geostudio.geode` from the [releases](https://github.com/8roh/geostudio/releases) and install it with [Geode](https://geode-sdk.org) 6.2.1 or newer. It needs these mods, Geode can install all of them: Node IDs, Good Grid, Alpha's Geode Utils, Alpha's UI Pack, Editor Tab API, Level Storage API, Editor Touch API, Image Plus and Level ID API.
 
-BetterEdit has a [Discord server](https://discord.gg/rPvFW4jQTJ); this is where you can go if you need any further information, wish to ask questions, or anything else!
+It replaces BetterEdit, Tinker and 8ro's Editor Utils, so turn those off.
 
-[<img alt="BetterEdit Discord Server Banner" src="https://discordapp.com/api/guilds/1087452688956006471/widget.png?style=banner2" />](https://discord.gg/rPvFW4jQTJ)
+## Building
 
-You can also contact the developer of the mod (HJfod) directly through Discord or Twitter/X.
+With the Geode SDK 6.2.1, Ninja and clang-cl:
 
- * Discord: `@hjfod`
- * Twitter: [`hjfod`](https://twitter.com/hjfod)
+```
+geode build --ninja
+```
 
-## :euro: Support
+The parts that don't need the game have their own tests:
 
-BetterEdit's development is supported via [donations on my Ko-fi](https://ko-fi.com/hjfod)!
+```
+clang++ -std=c++23 -O2 tests/core.cpp -o core && ./core
+clang++ -std=c++23 -O2 tests/gaps.cpp -o gaps && ./gaps
+```
 
-> [!NOTE]
-> Supporters used to receive exclusive features, however these features have since been made free. You may still support if you want to say thanks for my work on BetterEdit and Geode, but please be aware that this will NOT come with any exclusive features anymore!
+`-DGEOSTUDIO_SELFTEST=ON` builds a version that tests itself in the game (`--geode:8ro.geostudio.test=studio`).
 
-## :balance_scale: Licensing
+## License
 
-**BetterEdit is licensed under the [LGPLv3](https://www.gnu.org/licenses/lgpl-3.0.en.html) license.**
-
-This means **you cannot create closed-source versions of BetterEdit**. You, however, *can* create separate closed-source mods that depend on BetterEdit.
-
-This is to ensure that nobody piggybacks off the hundreds of hours of work spent by myself and other developers, without providing proper credit in the form of the free version! :blush:
+[GPL-3.0](LICENSE), like Tinker. The parts from BetterEdit are under the [LGPL-3.0](licenses/BetterEdit-LGPL-3.0.txt). Thank you to HJfod, Alphalaneous and everyone who worked on the two. They did most of what is in here, but have nothing to do with this version: please report its bugs [here](https://github.com/8roh/geostudio/issues).

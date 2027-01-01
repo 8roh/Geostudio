@@ -54,7 +54,7 @@ bool ChangelogPopup::init(std::optional<VersionInfo> const& since) {
 
     m_noElasticity = true;
 
-    this->setTitle("BetterEdit Changelog");
+    this->setTitle("Geostudio Changelog");
     this->addCorners(Corner::Blue, Corner::Dark);
 
     auto full = parseChangelog(since);
@@ -62,7 +62,7 @@ bool ChangelogPopup::init(std::optional<VersionInfo> const& since) {
     if (since) {
         full =
             "> View the full changelog history in the "
-            "<cg>BetterEdit popup</c> from the editor pause layer!\n\n" + full;
+            "<cg>Geostudio popup</c> from the editor pause layer!\n\n" + full;
         
         auto toggleMenu = CCMenu::create();
         toggleMenu->setContentWidth(230);
